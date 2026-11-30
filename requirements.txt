@@ -1,17 +1,11 @@
 streamlit>=1.57
-opencv-python-headless
 pymupdf
 numpy
 pandas
 segno
+# OpenCV : lecture des QR codes. Version complète (et non « headless »)
+# car rapidocr_onnxruntime l'exige ; sous Linux elle a besoin de libgl1 (packages.txt).
+opencv-python
 # Lecture (OCR) des images collées dans les PDF.
-# rapidocr_onnxruntime s'installe à part, sans ses dépendances (il demande opencv-python,
-# en double avec opencv-python-headless) :
-#   pip install --no-deps rapidocr_onnxruntime
+rapidocr_onnxruntime
 onnxruntime
-pyclipper
-shapely
-PyYAML
-six
-Pillow
-tqdm

@@ -340,20 +340,37 @@ def _normaliser(nom):
     return re.sub(r"psmt|mt|ps|regular|normal", "", n)
 
 
+# Sous Linux (Streamlit Cloud), polices libres aux mêmes dimensions que les polices
+# Microsoft (paquets fonts-liberation et fonts-crosextra-carlito/caladea).
+EQUIVALENTS_LIBRES = {
+    "liberationsans": "arial",
+    "liberationserif": "timesnewroman",
+    "liberationmono": "couriernew",
+    "carlito": "calibri",
+    "caladea": "cambria",
+}
+
+
 @lru_cache(maxsize=1)
 def _polices_windows():
-    """Index {nom normalisé: fichier} des polices installées sous Windows."""
+    """Index {nom normalisé: fichier} des polices installées (Windows, ou Linux en ligne)."""
     dossiers = [os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"),
-                os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts")]
+                os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts"),
+                "/usr/share/fonts", "/usr/local/share/fonts",
+                os.path.expanduser("~/.fonts")]
     index = {}
     for dossier in dossiers:
-        for f in glob.glob(os.path.join(dossier, "*")):
+        for f in glob.glob(os.path.join(dossier, "**", "*"), recursive=True):
             if not f.lower().endswith((".ttf", ".otf", ".ttc")):
                 continue
             try:
                 index.setdefault(_normaliser(pymupdf.Font(fontfile=f).name), f)
             except Exception:
                 pass
+    for nom, f in list(index.items()):
+        for libre, microsoft in EQUIVALENTS_LIBRES.items():
+            if nom.startswith(libre):
+                index.setdefault(microsoft + nom[len(libre):], f)
     return index
 
 

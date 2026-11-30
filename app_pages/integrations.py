@@ -67,8 +67,8 @@ def tester_polices() -> str:
     from editer_pdf import _polices_windows
     n = len(_polices_windows())
     if not n:
-        raise RuntimeError("aucune police trouvée dans C:\\Windows\\Fonts")
-    return f"{n} polices Windows disponibles pour réécrire le texte à l'identique."
+        raise RuntimeError("aucune police système trouvée")
+    return f"{n} polices système disponibles pour réécrire le texte à l'identique."
 
 
 p = parametres.charger()
@@ -103,7 +103,7 @@ MOTEURS = [
         "test": tester_qr, "etat": "actif",
     },
     {
-        "nom": "Polices Windows", "icone": ":material/font_download:", "paquet": None,
+        "nom": "Polices système", "icone": ":material/font_download:", "paquet": None,
         "role": "Polices utilisées quand celle du PDF n'est pas réutilisable, pour garder le "
                 "même rendu du texte modifié.",
         "utilise": "Modifier un PDF",
