@@ -1,0 +1,11 @@
+# Environnement Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Données locales (documents clients, journal, paramètres)
+cache/
+
+# Secrets Streamlit
+.streamlit/secrets.toml

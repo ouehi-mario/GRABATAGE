@@ -1,0 +1,227 @@
+"""Éléments d'interface partagés entre les pages : en-têtes, étapes, états vides,
+confirmations, sélecteur de document, contrôle QR / texte imprimé.
+
+Toutes les pages passent par ces composants pour garder une interface homogène.
+"""
+import pandas as pd
+import streamlit as st
+
+import cache_docs as cache
+import journal
+import ocr_images
+import parametres
+from coherence import DIFFERENT, INTROUVABLE, comparer, nb_differences
+from editer_pdf import extraire
+from lire_qrcode import analyser, decoder, images_depuis_octets
+
+# Icône de chaque section du connaissement (voir coherence.TITRES_SECTIONS)
+ICONES_SECTIONS = {
+    "entete": ":material/description:",
+    "expediteur": ":material/outbox:",
+    "transporteur": ":material/local_shipping:",
+    "destinataire": ":material/move_to_inbox:",
+    "quantites": ":material/scale:",
+    "transport": ":material/route:",
+    "signatures": ":material/signature:",
+}
+
+
+# --- Traitements mis en cache ----------------------------------------------------------------
+@st.cache_data(show_spinner="Lecture des images collées dans le PDF...", max_entries=30)
+def _ocr(donnees: bytes, confiance: float) -> list[dict]:
+    return ocr_images.lire_images(donnees, extraire(donnees), score_min=confiance)
+
+
+def texte_des_images(donnees: bytes) -> list[dict]:
+    """Texte lu par OCR dans les images collées du PDF (vide si l'OCR est désactivé
+    dans les paramètres ou non installé)."""
+    p = parametres.charger()
+    if not p["ocr_actif"] or not ocr_images.disponible():
+        return []
+    return _ocr(donnees, float(p["ocr_confiance"]))
+
+
+@st.cache_data(show_spinner="Lecture des QR codes...", max_entries=50)
+def _qr(nom: str, donnees: bytes, dpi: int) -> list[tuple[str, list[str]]]:
+    return [(ou, decoder(img)) for ou, img in images_depuis_octets(nom, donnees, dpi)]
+
+
+def lire_qr(nom: str, donnees: bytes) -> list[tuple[str, list[str]]]:
+    """[(emplacement, [textes des QR codes])] — emplacement : « page n » ou « image »."""
+    return _qr(nom, donnees, int(parametres.charger()["qr_dpi"]))
+
+
+def etat_document(cle: str) -> dict:
+    """Résumé d'un document en cache pour le tableau de bord."""
+    donnees = cache.charger_pdf(cle)
+    modifs = cache.charger_modifs(cle)
+    # texte actuel, modifications en cours comprises (comme sur « Modifier un PDF »)
+    tous = [dict(s, texte=modifs.get(i, s["texte"]))
+            for i, s in enumerate(extraire(donnees) + texte_des_images(donnees))]
+    qr = [(int(ou.split()[-1]), t) for ou, textes in lire_qr("document.pdf", donnees) for t in textes]
+    ecarts, introuvables, conforme = 0, 0, False
+    for num_page, texte in qr:
+        if analyser(texte)[1]:
+            r = comparer(texte, [s for s in tous if s["page"] == num_page])
+            ecarts += nb_differences(r)
+            introuvables += sum(x["Statut"] == INTROUVABLE for x in r)
+            conforme = True
+    resultat = cache.charger_resultat(cle)
+    if not qr:
+        controle = "Pas de QR code"
+    elif not conforme:
+        controle = "QR code non reconnu"
+    elif ecarts and resultat and resultat[2] == modifs and any(
+            r.get("Police utilisée") == "QR code superposé" for r in resultat[1]):
+        controle = "QR mis à jour"
+        ecarts = 0
+    elif ecarts:
+        controle = f"{ecarts} écart(s)"
+    else:
+        controle = "Conforme"
+    return {
+        "qr": bool(qr), "ecarts": ecarts, "introuvables": introuvables, "controle": controle,
+        "modifs": len(modifs), "valide": bool(resultat),
+        "a_jour": bool(resultat) and resultat[2] == modifs and controle != f"{ecarts} écart(s)",
+    }
+
+
+# --- Mise en page ----------------------------------------------------------------------------
+def entete(titre: str, description: str, icone: str | None = None) -> None:
+    """Titre de page + une phrase qui dit à quoi elle sert."""
+    st.title(f"{icone} {titre}" if icone else titre, anchor=False)
+    st.caption(description)
+
+
+def etapes(noms: list[str], active: int) -> None:
+    """Indicateur d'étapes : terminées en vert, en cours en couleur, à venir en gris."""
+    with st.container(horizontal=True, gap="small", vertical_alignment="center"):
+        for k, nom in enumerate(noms):
+            if k < active:
+                st.badge(nom, icon=":material/check_circle:", color="green")
+            elif k == active:
+                st.badge(f"{k + 1}. {nom}", icon=":material/radio_button_checked:", color="orange")
+            else:
+                st.badge(f"{k + 1}. {nom}", color="gray")
+            if k < len(noms) - 1:
+                st.markdown(":gray[:material/chevron_right:]", width="content")
+
+
+def etat_vide(icone: str, titre: str, texte: str) -> None:
+    with st.container(border=True, horizontal_alignment="center"):
+        st.markdown(f"### {icone} {titre}", text_alignment="center")
+        st.caption(texte, text_alignment="center")
+
+
+def page_vide(titre_page: str, description: str = "", icone: str | None = None) -> None:
+    """Écran d'accueil d'une page d'édition quand aucun document n'est en cache."""
+    entete(titre_page, description, icone)
+    etat_vide(":material/upload_file:", "Ajoutez un connaissement pour commencer",
+              "Déposez un PDF dans la barre latérale, à gauche. Il restera disponible dans le "
+              "cache, avec vos modifications, d'une session à l'autre.")
+    st.stop()
+
+
+@st.dialog("Confirmer l'action")
+def confirmer(message: str, libelle: str, action, *args) -> None:
+    """Fenêtre de confirmation pour les actions irréversibles."""
+    st.markdown(message)
+    with st.container(horizontal=True, horizontal_alignment="right"):
+        if st.button("Retour", key="confirmer_non"):
+            st.rerun()
+        if st.button(libelle, type="primary", key="confirmer_oui"):
+            action(*args)
+            st.rerun()
+
+
+def noter_telechargement(document: str, detail: str = "") -> None:
+    """Callback de st.download_button : garde la trace dans le journal."""
+    journal.ajouter("telechargement", document, detail)
+
+
+# --- Sélecteur de document (barre latérale) --------------------------------------------------
+def choisir_document():
+    """Sélecteur de document partagé par les pages d'édition, dans la barre latérale.
+
+    Ajouter un PDF le met en cache et le sélectionne. Renvoie la clé du document
+    choisi, ou None s'il n'y a encore aucun document.
+    """
+    with st.sidebar:
+        st.subheader(":material/folder_open: Document", anchor=False)
+        fichier = st.file_uploader("Ajouter un PDF", type=["pdf"], key="ajout_pdf")
+        if fichier:
+            cle_upload = cache.enregistrer_document(fichier.name, fichier.getvalue())
+            if st.session_state.get("dernier_upload") != cle_upload:
+                st.session_state["dernier_upload"] = cle_upload
+                st.session_state["doc_choisi"] = cle_upload
+                journal.ajouter("ajout", fichier.name)
+                st.toast(f"« {fichier.name} » ajouté au cache.", icon=":material/upload_file:")
+
+        docs = {d["cle"]: d for d in cache.lister()}
+        if not docs:
+            st.caption("Aucun document en cache pour l'instant.")
+            return None
+        # « doc_choisi » survit aux changements de page (la clé du widget, non)
+        demande = st.session_state.get("doc_choisi")
+        if demande in docs and st.session_state.get("doc_courant") != demande:
+            st.session_state["doc_courant"] = demande
+        if st.session_state.get("doc_courant") not in docs:
+            st.session_state["doc_courant"] = next(iter(docs))
+        cle = st.selectbox("Document en cache", list(docs), key="doc_courant",
+                           format_func=lambda c: docs[c]["nom"],
+                           on_change=lambda: st.session_state.update(
+                               doc_choisi=st.session_state["doc_courant"]))
+        st.session_state["doc_choisi"] = cle
+        d = docs[cle]
+        st.caption(f"Ajouté le {d['date']}"
+                   + (f" · {d['nb_modifs']} modification(s) en cours" if d["nb_modifs"] else ""))
+    return cle
+
+
+# --- Contrôle QR code / texte imprimé --------------------------------------------------------
+def afficher_controle(resultat, zone_image=False, titre="Contrôle QR code / texte imprimé"):
+    """Affiche le résultat de coherence.comparer().
+
+    zone_image : la page contient une grande image (une partie du texte visible
+    peut être une image, donc non lisible pour le contrôle).
+    """
+    if resultat is None:
+        st.info("Le QR code n'a pas le format d'un connaissement : contrôle impossible.")
+        return
+    n = nb_differences(resultat)
+    introuvables = sum(r["Statut"] == INTROUVABLE for r in resultat)
+    if n:
+        st.error(f"{n} champ(s) du texte imprimé ne correspondent pas au QR code.", title=titre,
+                 icon=":material/error:")
+    elif introuvables:
+        st.warning(f"Aucune différence trouvée, mais {introuvables} champ(s) n'ont pas pu être "
+                   "vérifiés : ils sont absents du texte du PDF.", title=titre,
+                   icon=":material/warning:")
+    else:
+        st.success("Le texte imprimé correspond au QR code.", title=titre,
+                   icon=":material/check_circle:")
+    if introuvables and zone_image:
+        st.warning(
+            "Cette page contient une grande image collée dans le document. Les champs "
+            "« Introuvable » y figurent probablement. Activez la lecture des images (OCR) dans "
+            "« Intégrations et paramètres », ou comparez-les à l'œil avec le contenu du QR code.",
+            title="Partie du document en image",
+        )
+    if any(r.get("Lu sur") == "image (OCR)" for r in resultat):
+        st.caption(":material/image: « image (OCR) » : valeur lue automatiquement sur une image "
+                   "collée dans le PDF (les espaces peuvent manquer). Elle est modifiable sur la "
+                   "page « Modifier un PDF ».")
+
+    df = pd.DataFrame(resultat)
+
+    def couleur(ligne):
+        fond = {DIFFERENT: "background-color: rgba(255, 75, 75, 0.15)",
+                INTROUVABLE: "background-color: rgba(255, 170, 0, 0.15)"}.get(ligne["Statut"], "")
+        return [fond] * len(ligne)
+
+    # colonnes utiles d'abord : le tableau est souvent affiché dans un panneau étroit
+    ordre = [c for c in ["Champ", "Statut", "QR code", "Texte imprimé", "Section", "Lu sur"]
+             if c in df.columns]
+    st.dataframe(df.style.apply(couleur, axis=1), hide_index=True, column_order=ordre,
+                 column_config={"Texte imprimé": st.column_config.TextColumn("Imprimé")},
+                 alt="Comparaison entre le contenu du QR code et le texte imprimé")

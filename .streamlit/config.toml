@@ -1,0 +1,38 @@
+# Thème de l'application « Documents de transport » : tons cacao, clair ou sombre
+# au choix de l'utilisateur (menu ⋮ > Settings).
+[theme]
+baseRadius = "medium"
+showWidgetBorder = true
+showSidebarBorder = true
+headingFontWeights = [700, 600, 600, 600, 600, 600]
+
+[theme.light]
+primaryColor = "#8a4b22"
+linkColor = "#8a4b22"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f7f3ef"
+textColor = "#2b211b"
+borderColor = "#e4dad1"
+greenColor = "#2e7d32"
+redColor = "#c62828"
+orangeColor = "#d97706"
+
+[theme.light.sidebar]
+backgroundColor = "#f7f3ef"
+secondaryBackgroundColor = "#efe6dd"
+textColor = "#2b211b"
+borderColor = "#e4dad1"
+
+[theme.dark]
+primaryColor = "#d08a55"
+linkColor = "#e0a57a"
+backgroundColor = "#17130f"
+secondaryBackgroundColor = "#241d17"
+textColor = "#f2ebe4"
+borderColor = "#3a3028"
+
+[theme.dark.sidebar]
+backgroundColor = "#1f1914"
+secondaryBackgroundColor = "#2b231c"
+textColor = "#f2ebe4"
+borderColor = "#3a3028"
