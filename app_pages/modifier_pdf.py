@@ -7,7 +7,8 @@ import cache_docs as cache
 from coherence import TITRES_SECTIONS, comparer, decouper_sections, nb_differences, qr_corrige
 import journal
 from composants import (ICONES_SECTIONS, afficher_controle, choisir_document, confirmer, entete,
-                        etapes, lire_qr, noter_telechargement, page_vide, texte_des_images)
+                        etapes, lire_qr, noter_telechargement, page_vide, reglages_ocr,
+                        texte_des_images)
 from editer_pdf import (apercu, appliquer, extraire, grandes_images, localiser_qr, nettoyer_libelle,
                         remplacer_qr, structurer)
 from lire_qrcode import analyser
@@ -39,10 +40,11 @@ def structurer_cache(donnees: bytes) -> list[dict]:
 
 
 @st.cache_data(show_spinner=False, max_entries=20)
-def sections_cache(donnees: bytes) -> dict[int, list]:
+def sections_cache(donnees: bytes, reglages: tuple) -> dict[int, list]:
     """Sections du document ; les index renvoient à `tous` (texte du PDF puis texte lu
-    sur les images collées)."""
-    return decouper_sections(extraire(donnees) + texte_des_images(donnees))
+    sur les images collées). `reglages` (reglages_ocr()) fait partie de la clé du cache :
+    le texte OCR, donc les index, en dépendent."""
+    return decouper_sections(extraire(donnees) + texte_des_images(donnees, reglages))
 
 
 @st.cache_data(show_spinner=False, max_entries=20)
@@ -50,7 +52,9 @@ def apercu_cache(donnees: bytes) -> list[tuple[str, bytes]]:
     return apercu(donnees, dpi=120)
 
 
-st.session_state.setdefault("modifs", {})  # {clé du document: {index: nouveau texte}}
+# {(clé du document, réglages OCR): {index: nouveau texte}} : les index dépendent des
+# réglages OCR, les modifications sont rechargées (et ré-indexées) quand ils changent
+st.session_state.setdefault("modifs", {})
 
 # --- Document --------------------------------------------------------------------------------
 cle = choisir_document()
@@ -75,12 +79,23 @@ if not spans:
 
 # texte du PDF puis texte lu (OCR) sur les images collées : les modifications sont
 # indexées dans cette liste complète
-ocr = texte_des_images(donnees)
+reglages = reglages_ocr()
+ocr = texte_des_images(donnees, reglages)
 tous = spans + ocr
+# préfixe des clés de widgets : un index ne désigne le même morceau qu'à réglages égaux
+prefixe = f"t_{cle}_{abs(hash(reglages))}_"
 
-if cle not in st.session_state["modifs"]:
-    st.session_state["modifs"][cle] = cache.charger_modifs(cle)
-modifs = st.session_state["modifs"][cle]
+cle_modifs = (cle, reglages)
+if cle_modifs not in st.session_state["modifs"]:
+    for k in [k for k in st.session_state["modifs"] if k[0] == cle]:
+        del st.session_state["modifs"][k]  # autres réglages : le disque fait foi
+    st.session_state["modifs"][cle_modifs] = cache.charger_modifs(cle, tous)
+    perdues = cache.nb_modifs(cle) - len(st.session_state["modifs"][cle_modifs])
+    if perdues > 0:
+        st.toast(f"{perdues} modification(s) portaient sur du texte lu sur une image qui "
+                 "n'est plus lu avec les paramètres OCR actuels : elles sont ignorées, et "
+                 "effacées à la prochaine saisie.", icon=":material/warning:", duration="long")
+modifs = st.session_state["modifs"][cle_modifs]
 
 
 # --- Actions (callbacks : exécutés avant l'affichage, l'état est donc toujours à jour) -------
@@ -91,7 +106,7 @@ def enregistrer(i: int, cle_widget: str) -> None:
         modifs.pop(i, None)
     else:
         modifs[i] = texte
-    cache.sauver_modifs(cle, modifs)
+    cache.sauver_modifs(cle, modifs, tous)
 
 
 QR_SUPERPOSE = "QR code superposé"
@@ -128,7 +143,7 @@ def valider() -> None:
     nb_qr = 0
     if st.session_state.get("auto_qr", True):
         pdf, nb_qr = superposer_qr_corrige(pdf, rapport)
-    cache.sauver_resultat(cle, pdf, rapport, modifs)
+    cache.sauver_resultat(cle, pdf, rapport, modifs, tous)
     journal.ajouter("validation", nom_doc, f"{len(modifs)} modification(s)"
                     + (f", {nb_qr} QR code(s) mis à jour" if nb_qr else ""))
     if nb_qr:
@@ -140,7 +155,7 @@ def valider() -> None:
 def annuler_tout() -> None:
     n = len(modifs)
     modifs.clear()
-    cache.sauver_modifs(cle, modifs)
+    cache.sauver_modifs(cle, modifs, tous)
     for k in [k for k in st.session_state if str(k).startswith(f"t_{cle}_")]:
         del st.session_state[k]
     journal.ajouter("annulation", nom_doc, f"{n} modification(s)")
@@ -149,7 +164,7 @@ def annuler_tout() -> None:
 
 def retirer() -> None:
     cache.supprimer(cle)
-    st.session_state["modifs"].pop(cle, None)
+    st.session_state["modifs"].pop(cle_modifs, None)
     st.session_state.pop("doc_courant", None)
     st.session_state.pop("doc_choisi", None)
     journal.ajouter("suppression", nom_doc)
@@ -157,7 +172,7 @@ def retirer() -> None:
 
 
 # --- État du document ------------------------------------------------------------------------
-resultat = cache.charger_resultat(cle)
+resultat = cache.charger_resultat(cle, tous)
 a_jour = bool(resultat) and resultat[2] == modifs
 qr_codes = qr_du_pdf(donnees)
 spans_actuels = [dict(s, texte=modifs.get(i, s["texte"])) for i, s in enumerate(tous)]
@@ -235,7 +250,7 @@ elif action == "Retirer le document du cache":
 # --- Champs ----------------------------------------------------------------------------------
 def champ(i: int, libelle: str, visibilite: str = "visible") -> None:
     s = tous[i]
-    cle_widget = f"t_{cle}_{i}"
+    cle_widget = f"{prefixe}{i}"
     if i in modifs:
         libelle += " :orange[● modifié]"
     if s.get("ocr"):
@@ -284,7 +299,7 @@ with col_doc:
         if len(structure) > 1:
             st.subheader(f"Page {page['page']}", anchor=False)
         largeur = page["largeur"]
-        for nom_section, section in sections_cache(donnees)[page["page"]]:
+        for nom_section, section in sections_cache(donnees, reglages)[page["page"]]:
             nb = sum(1 for ligne in section for g in ligne
                      for i in ([g["libelle"]] if g["libelle"] is not None else []) + g["valeurs"]
                      if i in modifs)

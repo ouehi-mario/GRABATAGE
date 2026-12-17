@@ -9,7 +9,7 @@ import streamlit as st
 import cache_docs as cache
 from coherence import CORRESPONDANCES, format_qr, TITRES_SECTIONS, egal, valeur_imprimee, valeurs_par_section
 import journal
-from composants import choisir_document, entete, etapes, page_vide, texte_des_images
+from composants import choisir_document, entete, etapes, page_vide, reglages_ocr, texte_des_images
 from editer_pdf import (CHAMPS_QR, SEPARATEUR_QR, decouper_qr, extraire, generer_qr_png,
                         localiser_qr, reconstruire_qr, remplacer_qr)
 from lire_qrcode import CHAMPS, decoder
@@ -24,8 +24,10 @@ def qr_existant(donnees: bytes, num_page: int):
 
 
 @st.cache_data(show_spinner=False, max_entries=20)
-def imprime(donnees: bytes, num_page: int) -> dict[str, dict[str, str]]:
-    tous = extraire(donnees) + texte_des_images(donnees)
+def imprime(donnees: bytes, num_page: int, reglages: tuple) -> dict[str, dict[str, str]]:
+    """Valeurs imprimées par section ; `reglages` (reglages_ocr()) fait partie de la clé
+    du cache, le texte lu par OCR en dépend."""
+    tous = extraire(donnees) + texte_des_images(donnees, reglages)
     return valeurs_par_section([s for s in tous if s["page"] == num_page])
 
 
@@ -84,7 +86,7 @@ largeur_pt, hauteur_pt = pages[num_page - 1]
 
 with st.spinner("Recherche du QR code existant..."):
     texte_ancien, rect_ancien = qr_existant(donnees, num_page)
-valeurs_pdf = imprime(donnees, num_page)
+valeurs_pdf = imprime(donnees, num_page, reglages_ocr())
 
 cle_ui = f"{cle}_{version}_{num_page}"
 col_reglages, col_apercu = st.columns([3, 2], gap="large")

@@ -32,13 +32,26 @@ def _ocr(donnees: bytes, confiance: float) -> list[dict]:
     return ocr_images.lire_images(donnees, extraire(donnees), score_min=confiance)
 
 
-def texte_des_images(donnees: bytes) -> list[dict]:
-    """Texte lu par OCR dans les images collées du PDF (vide si l'OCR est désactivé
-    dans les paramètres ou non installé)."""
+def reglages_ocr() -> tuple:
+    """Réglages dont dépend le texte lu par OCR : () si l'OCR est désactivé ou non
+    installé, sinon (confiance minimale,).
+
+    Toute fonction mise en cache qui utilise le texte OCR doit les recevoir en argument,
+    sinon elle garde un résultat (et des index) d'avant un changement de paramètres.
+    """
     p = parametres.charger()
     if not p["ocr_actif"] or not ocr_images.disponible():
-        return []
-    return _ocr(donnees, float(p["ocr_confiance"]))
+        return ()
+    return (float(p["ocr_confiance"]),)
+
+
+def texte_des_images(donnees: bytes, reglages: tuple | None = None) -> list[dict]:
+    """Texte lu par OCR dans les images collées du PDF (vide si l'OCR est désactivé
+    dans les paramètres ou non installé). `reglages` : ceux de reglages_ocr(), lus
+    dans les paramètres s'ils ne sont pas fournis."""
+    if reglages is None:
+        reglages = reglages_ocr()
+    return _ocr(donnees, reglages[0]) if reglages else []
 
 
 @st.cache_data(show_spinner="Lecture des QR codes...", max_entries=50)
@@ -54,10 +67,10 @@ def lire_qr(nom: str, donnees: bytes) -> list[tuple[str, list[str]]]:
 def etat_document(cle: str) -> dict:
     """Résumé d'un document en cache pour le tableau de bord."""
     donnees = cache.charger_pdf(cle)
-    modifs = cache.charger_modifs(cle)
+    origine = extraire(donnees) + texte_des_images(donnees)
+    modifs = cache.charger_modifs(cle, origine)
     # texte actuel, modifications en cours comprises (comme sur « Modifier un PDF »)
-    tous = [dict(s, texte=modifs.get(i, s["texte"]))
-            for i, s in enumerate(extraire(donnees) + texte_des_images(donnees))]
+    tous = [dict(s, texte=modifs.get(i, s["texte"])) for i, s in enumerate(origine)]
     qr = [(int(ou.split()[-1]), t) for ou, textes in lire_qr("document.pdf", donnees) for t in textes]
     ecarts, introuvables, conforme = 0, 0, False
     for num_page, texte in qr:
@@ -66,7 +79,7 @@ def etat_document(cle: str) -> dict:
             ecarts += nb_differences(r)
             introuvables += sum(x["Statut"] == INTROUVABLE for x in r)
             conforme = True
-    resultat = cache.charger_resultat(cle)
+    resultat = cache.charger_resultat(cle, origine)
     if not qr:
         controle = "Pas de QR code"
     elif not conforme:
