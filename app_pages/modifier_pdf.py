@@ -4,13 +4,15 @@ import pandas as pd
 import streamlit as st
 
 import cache_docs as cache
-from coherence import TITRES_SECTIONS, comparer, decouper_sections, nb_differences, qr_corrige
+from coherence import (CORRESPONDANCES, TITRES_SECTIONS, comparer, decouper_sections, nb_differences,
+                       qr_corrige, valeurs_par_section)
 import journal
-from composants import (ICONES_SECTIONS, afficher_controle, choisir_document, confirmer, entete,
-                        etapes, lire_qr, noter_telechargement, page_vide, reglages_ocr,
+import mise_en_page as mp
+from composants import (ATTENTE, ERREUR, ICONES_SECTIONS, INACTIF, OK, afficher_controle,
+                        choisir_document, confirmer, entete, etapes, field, lire_qr,
+                        noter_telechargement, page_vide, reglages_ocr, render_section,
                         texte_des_images)
-from editer_pdf import (apercu, appliquer, extraire, grandes_images, localiser_qr, nettoyer_libelle,
-                        remplacer_qr, structurer)
+from editer_pdf import apercu, appliquer, extraire, grandes_images, localiser_qr, remplacer_qr, structurer
 from lire_qrcode import analyser
 
 TITRE = "Modifier un PDF"
@@ -45,6 +47,19 @@ def sections_cache(donnees: bytes, reglages: tuple) -> dict[int, list]:
     sur les images collées). `reglages` (reglages_ocr()) fait partie de la clé du cache :
     le texte OCR, donc les index, en dépendent."""
     return decouper_sections(extraire(donnees) + texte_des_images(donnees, reglages))
+
+
+@st.cache_data(show_spinner=False, max_entries=20)
+def champs_qr_cache(donnees: bytes, reglages: tuple) -> dict[int, str]:
+    """{index du morceau de texte: champ du QR code auquel il est comparé} (pour l'aide)."""
+    tous = extraire(donnees) + texte_des_images(donnees, reglages)
+    par_section = valeurs_par_section(tous, index=True)
+    resultat = {}
+    for nom, (section, alias, _type) in CORRESPONDANCES.items():
+        for a in alias:
+            if a in par_section.get(section, {}):
+                resultat.setdefault(par_section[section][a], nom)
+    return resultat
 
 
 @st.cache_data(show_spinner=False, max_entries=20)
@@ -190,31 +205,13 @@ if a_jour and auto_qr and nb_ecarts and not qr_mis_a_jour:
 # il y a quelque chose à valider : des modifications, ou un QR à remettre en accord avec le texte
 a_valider = (bool(modifs) or (auto_qr and nb_ecarts > 0)) and not a_jour
 
+# --- En-tête et barre d'actions ------------------------------------------------------------
+# Étapes à gauche, actions à droite sur une seule ligne ; un seul bouton principal (Valider).
 entete(TITRE, DESCRIPTION, ICONE)
-etapes(["Corriger les champs", "Valider", "Télécharger"],
-       2 if a_jour and resultat else (1 if a_valider else 0))
-with st.container(horizontal=True, gap="small"):
-    st.badge(nom_doc, icon=":material/picture_as_pdf:", color="gray")
-    if modifs:
-        st.badge(f"{len(modifs)} modification(s)", icon=":material/edit:", color="orange")
-    if not qr_codes:
-        st.badge("Pas de QR code", icon=":material/qr_code:", color="gray")
-    elif nb_ecarts and a_jour and qr_mis_a_jour:
-        st.badge("QR code mis à jour dans le PDF modifié", icon=":material/qr_code_2:", color="green")
-    elif nb_ecarts and auto_qr:
-        st.badge(f"{nb_ecarts} écart(s) : le QR code sera mis à jour à la validation",
-                 icon=":material/sync:", color="orange")
-    elif nb_ecarts:
-        st.badge(f"{nb_ecarts} écart(s) avec le QR code", icon=":material/error:", color="red")
-    elif controles:
-        st.badge("Conforme au QR code", icon=":material/check_circle:", color="green")
-    if a_jour:
-        st.badge("PDF modifié à jour", icon=":material/task_alt:", color="green")
-    elif resultat:
-        st.badge("PDF modifié à revalider", icon=":material/sync_problem:", color="orange")
-
-# --- Barre d'actions -------------------------------------------------------------------------
 with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+    etapes(["Corriger", "Valider", "Télécharger"],
+           2 if a_jour and resultat else (1 if a_valider else 0))
+    st.space("stretch")
     st.button("PDF à jour" if a_jour and resultat
               else (f"Valider ({len(modifs)})" if modifs else "Valider (mettre à jour le QR)"),
               type="primary",
@@ -225,19 +222,42 @@ with st.container(horizontal=True, vertical_alignment="center", gap="small"):
     st.download_button(
         "Télécharger", resultat[0] if resultat else b"",
         file_name=f"{os.path.splitext(nom_doc)[0]}_modifie.pdf", mime="application/pdf",
-        icon=":material/download:", disabled=not resultat, type="primary" if a_jour else "secondary",
+        icon=":material/download:", disabled=not resultat, type="secondary",
         on_click=noter_telechargement, args=(nom_doc, "PDF modifié"),
         help=None if a_jour or not resultat else
         "Ce PDF ne contient pas les dernières modifications : validez d'abord.",
     )
+    with st.popover("Options", icon=":material/tune:", type="secondary"):
+        st.toggle("Mettre à jour le QR code", value=True, key="auto_qr",
+                  help="À la validation, si le texte imprimé ne correspond plus au QR code, un "
+                       "nouveau QR est généré avec le texte corrigé et posé exactement à la place "
+                       "de l'ancien (même méthode que « Superposer un QR code »).")
+        editer_libelles = st.toggle("Modifier aussi les libellés", key="editer_libelles",
+                                    help="Affiche aussi les libellés imprimés (« Représentant : », "
+                                         "en-têtes du tableau...) comme des champs modifiables.")
     action = st.menu_button("Plus", ["Annuler toutes les modifications", "Retirer le document du cache"],
-                            key=f"plus_{cle}", icon=":material/more_horiz:", type="tertiary")
-    st.space("stretch")
-    st.toggle("Mettre à jour le QR code", value=True, key="auto_qr",
-              help="À la validation, si le texte imprimé ne correspond plus au QR code, un "
-                   "nouveau QR est généré avec le texte corrigé et posé exactement à la place "
-                   "de l'ancien (même méthode que « Superposer un QR code »).")
-    editer_libelles = st.toggle("Modifier aussi les libellés", key="editer_libelles")
+                            key=f"plus_{cle}", icon=":material/more_horiz:", type="secondary")
+
+# État du document, selon le code couleur (vert, orange, rouge, gris)
+with st.container(horizontal=True, gap="small"):
+    st.badge(nom_doc, icon=":material/picture_as_pdf:", color=INACTIF)
+    if modifs:
+        st.badge(f"{len(modifs)} modification(s)", icon=":material/edit:", color=ATTENTE)
+    if not qr_codes:
+        st.badge("Pas de QR code", icon=":material/qr_code:", color=INACTIF)
+    elif nb_ecarts and a_jour and qr_mis_a_jour:
+        st.badge("QR code mis à jour dans le PDF modifié", icon=":material/qr_code_2:", color=OK)
+    elif nb_ecarts and auto_qr:
+        st.badge(f"{nb_ecarts} écart(s) : le QR code sera mis à jour à la validation",
+                 icon=":material/sync:", color=ATTENTE)
+    elif nb_ecarts:
+        st.badge(f"{nb_ecarts} écart(s) avec le QR code", icon=":material/error:", color=ERREUR)
+    elif controles:
+        st.badge("Conforme au QR code", icon=":material/check_circle:", color=OK)
+    if a_jour:
+        st.badge("PDF modifié à jour", icon=":material/task_alt:", color=OK)
+    elif resultat:
+        st.badge("PDF modifié à revalider", icon=":material/sync_problem:", color=ATTENTE)
 
 if action == "Annuler toutes les modifications":
     confirmer(f"Annuler les **{len(modifs)} modification(s)** en cours sur « {nom_doc} » ? "
@@ -248,79 +268,115 @@ elif action == "Retirer le document du cache":
 
 
 # --- Champs ----------------------------------------------------------------------------------
-def champ(i: int, libelle: str, visibilite: str = "visible") -> None:
-    s = tous[i]
-    cle_widget = f"{prefixe}{i}"
-    if i in modifs:
-        libelle += " :orange[● modifié]"
-    if s.get("ocr"):
-        libelle += " :gray[:material/image:]"
-    st.text_input(
-        libelle or f"Élément {i}",
-        value=modifs.get(i, s["texte"]),
-        key=cle_widget,
-        label_visibility=visibilite,
-        on_change=enregistrer,
-        args=(i, cle_widget),
-        help=(f"Lu sur une image collée dans le PDF (OCR, les espaces peuvent manquer). "
-              f"Une fois modifié, la zone de l'image est masquée et le texte réécrit en "
-              f"{s['police']} {s['taille']:g} pt." if s.get("ocr")
-              else f"{s['police']} · {s['taille']:g} pt · couleur {s['couleur']}"),
-    )
+champs_qr = champs_qr_cache(donnees, reglages)
 
 
-def afficher_groupe(groupe: dict) -> None:
-    lib = groupe["libelle"]
-    valeurs = groupe["valeurs"]
-    titre = nettoyer_libelle(tous[lib]["texte"]) if lib is not None else ""
-    if lib is not None and editer_libelles:
-        champ(lib, f"Libellé « {titre} »", "collapsed")
-    if not valeurs:
-        if not editer_libelles:
-            st.markdown(f"**{titre}**")
+def aide(i: int) -> str | None:
+    """Aide (?) seulement pour les champs qui en ont besoin : lus sur une image, ou
+    comparés au QR code."""
+    textes = []
+    if tous[i].get("ocr"):
+        textes.append("Lu sur une image collée dans le PDF (OCR) : les espaces peuvent manquer. "
+                      "Une fois modifié, la zone de l'image est masquée et le texte réécrit.")
+    if i in champs_qr:
+        textes.append(f"Comparé au champ « {champs_qr[i]} » du QR code.")
+    return " ".join(textes) or None
+
+
+def dessiner(c: mp.Champ) -> None:
+    """Affiche un champ planifié par mise_en_page (index dans `tous`)."""
+    if c.index is None:  # libellé imprimé sans valeur : champ vide, non modifiable
+        dessiner.vides += 1
+        field(c.etiquette, f"{prefixe}vide_{dessiner.vides}", disabled=True,
+              placeholder="Non renseigné sur le document")
         return
-    if len(valeurs) == 1:
-        champ(valeurs[0], titre or tous[valeurs[0]]["texte"].strip(),
-              "visible" if titre else "collapsed")
-        return
-    with st.container(horizontal=True, gap="small"):
-        for k, i in enumerate(valeurs):
-            if titre:
-                champ(i, titre if k == 0 else tous[i]["texte"].strip(),
-                      "visible" if k == 0 else "hidden")
-            else:
-                champ(i, tous[i]["texte"].strip(), "collapsed")
+    cle_widget = f"{prefixe}{c.index}"
+    field(c.etiquette + (" :gray[:material/image:]" if tous[c.index].get("ocr") else ""),
+          cle_widget, modifs.get(c.index, tous[c.index]["texte"]), help=aide(c.index),
+          modifie=c.index in modifs, on_change=enregistrer, args=(c.index, cle_widget))
+
+
+dessiner.vides = 0
+
+
+def enregistrer_tableau(cle_editeur: str, cellules: dict) -> None:
+    """Callback du tableau des quantités : chaque cellule modifiée devient une modification
+    de son morceau de texte, comme un champ (même logique que enregistrer)."""
+    ignorees = mp.appliquer_editions(st.session_state[cle_editeur]["edited_rows"], cellules,
+                                     tous, modifs)
+    cache.sauver_modifs(cle, modifs, tous)
+    if ignorees:
+        st.toast("Cette cellule est vide sur le document : il n'y a pas de texte à remplacer.",
+                 icon=":material/info:")
+
+
+# Nombre au format français : « 44 220,00 », « 778 », « -12,5 »
+NOMBRE_FR = r"^$|^-?\d[\d  ]*(,\d+)?$"
+
+
+def dessiner_tableau(t: dict, num_page: int) -> None:
+    """Tableau des quantités : en-têtes fixes, une ligne par rubrique, rubrique en lecture
+    seule, quantités alignées à droite au format du document (format français)."""
+    colonnes = [mp.COLONNE_RUBRIQUE] + t["colonnes"]
+    lignes, cellules, modifiees = [], {}, []
+    for n, r in enumerate(t["rangees"]):
+        rubrique = mp.etiquette_libelle(modifs.get(r["rubrique"], tous[r["rubrique"]]["texte"]))
+        ligne = {mp.COLONNE_RUBRIQUE: rubrique}
+        for col in t["colonnes"]:
+            i = r["cellules"].get(col)
+            ligne[col] = "" if i is None else modifs.get(i, tous[i]["texte"]).strip()
+            if i is not None:
+                cellules[(n, col)] = i
+                if i in modifs:
+                    modifiees.append(f"{rubrique} – {col}")
+        lignes.append(ligne)
+    config = {mp.COLONNE_RUBRIQUE: st.column_config.TextColumn(mp.COLONNE_RUBRIQUE, disabled=True,
+                                                               pinned=True)}
+    for col in t["colonnes"]:
+        nombre = col.lower().startswith("quantit")
+        config[col] = st.column_config.TextColumn(
+            col, alignment="right" if nombre else "left", validate=NOMBRE_FR if nombre else None,
+            help="Nombre au format du document, ex. 44 220,00" if nombre else None)
+    cle_editeur = f"{prefixe}quantites_{num_page}"
+    st.data_editor(pd.DataFrame(lignes, columns=colonnes), key=cle_editeur, hide_index=True,
+                   num_rows="fixed", column_config=config, width="stretch",
+                   on_change=enregistrer_tableau, args=(cle_editeur, cellules),
+                   alt="Tableau des quantités du connaissement")
+    if modifiees:
+        st.caption(":orange[● modifié] " + " · ".join(modifiees))
 
 
 col_doc, col_droite = st.columns([3, 2], gap="large")
 
+# Formulaire (3/5) et aperçu (2/5) ; la colonne de l'aperçu reste visible pendant le
+# défilement du formulaire (styles/app.css, clé « apercu »).
 with col_doc:
     for page in structure:
         if len(structure) > 1:
             st.subheader(f"Page {page['page']}", anchor=False)
-        largeur = page["largeur"]
         for nom_section, section in sections_cache(donnees, reglages)[page["page"]]:
             nb = sum(1 for ligne in section for g in ligne
                      for i in ([g["libelle"]] if g["libelle"] is not None else []) + g["valeurs"]
                      if i in modifs)
-            with st.container(border=True):
-                st.markdown(f"**{ICONES_SECTIONS[nom_section]} {TITRES_SECTIONS[nom_section]}**"
-                            + (f" &nbsp;:orange-badge[{nb} modifié(s)]" if nb else ""))
-                for ligne in section:
-                    debuts = [g["x0"] for g in ligne]
-                    bords = debuts + [largeur * 0.95]
-                    tailles = [max(bords[k + 1] - bords[k], largeur * 0.06) for k in range(len(ligne))]
-                    marge = debuts[0] - largeur * 0.05
-                    avec_marge = marge > largeur * 0.06
-                    colonnes = st.columns(([marge] if avec_marge else []) + tailles,
-                                          gap="small", vertical_alignment="bottom")
-                    colonnes = colonnes[1:] if avec_marge else colonnes
-                    for colonne, groupe in zip(colonnes, ligne):
-                        with colonne:
-                            afficher_groupe(groupe)
+            t = mp.tableau(section, tous) if nom_section == "quantites" else None
+            lignes = section
+            avant = None
+            if t:
+                lignes = t["autres"]
+                avant = (lambda t=t, p=page["page"]: dessiner_tableau(t, p))
+            rangees = mp.rangees(nom_section, lignes, tous, editer_libelles)
+            if t:
+                extra = [mp.Champ(i, e) for e, i in t["orphelins"]]
+                if editer_libelles:
+                    extra += [mp.Champ(i, f"En-tête « {e} »") for e, i in t["entetes"].items()]
+                    extra += [mp.Champ(r["rubrique"], f"Rubrique « {mp.etiquette_libelle(tous[r['rubrique']]['texte'])} »")
+                              for r in t["rangees"]]
+                rangees += [mp.Rangee("demi", extra[n:n + 2]) for n in range(0, len(extra), 2)]
+            render_section(TITRES_SECTIONS[nom_section], ICONES_SECTIONS[nom_section], rangees,
+                           dessiner, nb, avant)
 
 # --- Panneau de droite : aperçu, contrôle, détail --------------------------------------------
-with col_droite:
+with col_droite, st.container(key="apercu", border=False):
     vue = st.segmented_control(
         "Vue", [":material/visibility: Aperçu", ":material/qr_code_scanner: Contrôle QR",
                 ":material/list_alt: Détail"],

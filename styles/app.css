@@ -1,0 +1,59 @@
+/* Feuille de style unique de l'application, injectée une seule fois par streamlit_app.py.
+
+   Les couleurs, la police, la taille du texte et le rayon des bords (8 px) sont réglés
+   dans .streamlit/config.toml : ce fichier ne contient que ce que le thème ne couvre pas.
+   Chaque règle vise une classe .st-key-CLE que Streamlit génère pour un élément doté
+   d'une clé (key=...), jamais une classe interne de Streamlit.
+
+   Ne jamais écrire le caractère « inférieur à » dans ce fichier, même en commentaire :
+   le nettoyage HTML de st.html y verrait une balise et supprimerait toute la feuille.
+
+   Code couleur (voir composants.py) : vert = conforme / terminé, orange = modifié /
+   en attente, rouge = erreur, gris = inactif. */
+
+:root {
+    --couleur-modifie: #d97706;   /* orange, = orangeColor du thème */
+}
+
+/* --- Champs modifiés : contour orange ------------------------------------------------------
+   composants.field() place un champ modifié dans un conteneur de clé « modifie-CLE ». */
+[class*="st-key-modifie-"] div:has(> input) {
+    outline: 2px solid var(--couleur-modifie);
+    outline-offset: -1px;
+    border-radius: 8px;
+}
+
+/* --- Modifier un PDF : formulaire (3/5) et aperçu (2/5) -------------------------------------
+   La colonne de l'aperçu reste visible pendant le défilement du formulaire (position
+   sticky). La règle vise la colonne qui contient le conteneur de clé « apercu » (trois
+   niveaux plus haut) ; si elle s'aligne en haut de la rangée, sticky peut la retenir.
+   Un aperçu plus haut que la fenêtre défile dans sa colonne. */
+:has(> * > * > .st-key-apercu) {
+    position: sticky;
+    top: 4rem;
+    align-self: flex-start;
+    max-height: calc(100vh - 5rem);
+    overflow-y: auto;
+}
+
+/* --- Barre latérale ------------------------------------------------------------------------ */
+/* Titre « Document » : même style que les titres de groupe du menu (Contrôler, Corriger...). */
+.st-key-titre_document p {
+    font-size: 0.875rem !important;
+    font-weight: 400 !important;
+    line-height: 1.6 !important;
+    opacity: 0.75;
+    margin: 0;
+}
+
+/* Indicateurs (traitements locaux, OCR) : regroupés en bas, dans un bloc discret.
+   Le conteneur est écrit avant le contenu des pages ; « order » le place après. La règle
+   vise l'élément qui enveloppe le conteneur de clé etat_moteurs (sélecteur :has). */
+:has(> .st-key-etat_moteurs) {
+    order: 99;
+    margin-top: auto;
+}
+.st-key-etat_moteurs {
+    padding-top: 0.75rem;
+    border-top: 1px solid rgba(128, 128, 128, 0.25);
+}

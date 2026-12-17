@@ -10,9 +10,18 @@ import cache_docs as cache
 import journal
 import ocr_images
 import parametres
-from coherence import DIFFERENT, INTROUVABLE, comparer, nb_differences
+from coherence import CONFORME, DIFFERENT, INTROUVABLE, NON_IMPRIME, comparer, nb_differences
 from editer_pdf import extraire
 from lire_qrcode import analyser, decoder, images_depuis_octets
+
+# --- Code couleur ---------------------------------------------------------------------------
+# Une seule convention dans toute l'application, pour les pastilles d'étapes, les badges et
+# le contour des champs modifiés (styles/app.css) :
+#   vert   = conforme / terminé
+#   orange = modifié / en attente
+#   rouge  = erreur
+#   gris   = inactif / sans objet
+OK, ATTENTE, ERREUR, INACTIF = "green", "orange", "red", "gray"
 
 # Icône de chaque section du connaissement (voir coherence.TITRES_SECTIONS)
 ICONES_SECTIONS = {
@@ -107,17 +116,58 @@ def entete(titre: str, description: str, icone: str | None = None) -> None:
 
 
 def etapes(noms: list[str], active: int) -> None:
-    """Indicateur d'étapes : terminées en vert, en cours en couleur, à venir en gris."""
-    with st.container(horizontal=True, gap="small", vertical_alignment="center"):
+    """Indicateur d'étapes numérotées, selon le code couleur : terminées en vert, en cours
+    en orange, à venir en gris. Prend la largeur de son contenu (barre d'actions)."""
+    with st.container(horizontal=True, gap="small", vertical_alignment="center", width="content"):
         for k, nom in enumerate(noms):
+            libelle = f"{k + 1}. {nom}"
             if k < active:
-                st.badge(nom, icon=":material/check_circle:", color="green")
+                st.badge(libelle, icon=":material/check_circle:", color=OK)
             elif k == active:
-                st.badge(f"{k + 1}. {nom}", icon=":material/radio_button_checked:", color="orange")
+                st.badge(libelle, icon=":material/radio_button_checked:", color=ATTENTE)
             else:
-                st.badge(f"{k + 1}. {nom}", color="gray")
+                st.badge(libelle, icon=":material/radio_button_unchecked:", color=INACTIF)
             if k < len(noms) - 1:
                 st.markdown(":gray[:material/chevron_right:]", width="content")
+
+
+# --- Formulaire : champ et carte de section --------------------------------------------------
+def field(label: str, key: str, value: str = "", *, help: str | None = None, modifie: bool = False,
+          on_change=None, args: tuple | None = None, disabled: bool = False,
+          placeholder: str | None = None) -> str | None:
+    """Champ texte standard du formulaire : étiquette toujours visible, même hauteur et même
+    style partout. Un champ modifié porte la mention « ● modifié » et un contour orange
+    (code couleur) : il est placé dans un conteneur de clé « modifie-… » que vise app.css.
+    `key` est la clé du widget : elle ne dépend pas de l'état modifié, la saisie est gardée."""
+    with st.container(key=f"{'modifie' if modifie else 'champ'}-{key}", gap=None):
+        return st.text_input(label + (" :orange[● modifié]" if modifie else ""), value=value,
+                             key=key, help=help, on_change=on_change, args=args,
+                             disabled=disabled, placeholder=placeholder)
+
+
+def render_section(titre: str, icone: str, rangees: list, dessiner, nb_modifies: int = 0,
+                   avant=None) -> None:
+    """Carte d'une section du document, toujours construite de la même façon : titre avec
+    icône, badge orange « n modifié(s) », puis la grille des champs.
+
+    rangees : mise_en_page.rangees() — "demi" : deux colonnes égales ; "pleine" : toute la
+    largeur ; "code" : code étroit + raison sociale ([1, 3]).
+    dessiner(champ) affiche un champ ; avant() affiche un contenu avant la grille (tableau).
+    """
+    with st.container(border=True):
+        st.markdown(f"**{icone} {titre}**"
+                    + (f" :orange-badge[{nb_modifies} modifié(s)]" if nb_modifies else ""))
+        if avant:
+            avant()
+        for r in rangees:
+            if r.type == "pleine":
+                dessiner(r.champs[0])
+                continue
+            colonnes = st.columns([1, 3] if r.type == "code" else [1, 1], gap="medium",
+                                  vertical_alignment="bottom")
+            for colonne, champ in zip(colonnes, r.champs):
+                with colonne:
+                    dessiner(champ)
 
 
 def etat_vide(icone: str, titre: str, texte: str) -> None:
@@ -160,7 +210,9 @@ def choisir_document():
     choisi, ou None s'il n'y a encore aucun document.
     """
     with st.sidebar:
-        st.subheader(":material/folder_open: Document", anchor=False)
+        # même style que les titres de groupe du menu (styles/app.css)
+        with st.container(key="titre_document"):
+            st.markdown("Document")
         fichier = st.file_uploader("Ajouter un PDF", type=["pdf"], key="ajout_pdf")
         if fichier:
             cle_upload = cache.enregistrer_document(fichier.name, fichier.getvalue())
@@ -225,12 +277,17 @@ def afficher_controle(resultat, zone_image=False, titre="Contrôle QR code / tex
                    "collée dans le PDF (les espaces peuvent manquer). Elle est modifiable sur la "
                    "page « Modifier un PDF ».")
 
+    # Statuts de coherence affichés sans émoji (une seule famille d'icônes : Material) ; la
+    # couleur de la ligne porte le code couleur : rouge = erreur, orange = à vérifier.
+    statuts = {CONFORME: "Conforme", DIFFERENT: "Différent", INTROUVABLE: "Introuvable",
+               NON_IMPRIME: "Non imprimé"}
+    fonds = {"Différent": "background-color: rgba(198, 40, 40, 0.15)",
+             "Introuvable": "background-color: rgba(217, 119, 6, 0.15)"}
     df = pd.DataFrame(resultat)
+    df["Statut"] = df["Statut"].map(lambda s: statuts.get(s, s))
 
     def couleur(ligne):
-        fond = {DIFFERENT: "background-color: rgba(255, 75, 75, 0.15)",
-                INTROUVABLE: "background-color: rgba(255, 170, 0, 0.15)"}.get(ligne["Statut"], "")
-        return [fond] * len(ligne)
+        return [fonds.get(ligne["Statut"], "")] * len(ligne)
 
     # colonnes utiles d'abord : le tableau est souvent affiché dans un panneau étroit
     ordre = [c for c in ["Champ", "Statut", "QR code", "Texte imprimé", "Section", "Lu sur"]

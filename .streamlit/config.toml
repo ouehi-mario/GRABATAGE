@@ -1,7 +1,9 @@
 # Thème de l'application « Documents de transport » : tons cacao, clair ou sombre
 # au choix de l'utilisateur (menu ⋮ > Settings).
 [theme]
-baseRadius = "medium"
+font = "sans-serif"
+baseFontSize = 15
+baseRadius = "8px"
 showWidgetBorder = true
 showSidebarBorder = true
 headingFontWeights = [700, 600, 600, 600, 600, 600]
