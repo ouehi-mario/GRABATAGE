@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 
 import cache_docs as cache
+import calculs
 from coherence import (CORRESPONDANCES, TITRES_SECTIONS, comparer, decouper_sections, nb_differences,
                        qr_corrige, valeurs_par_section)
 import journal
@@ -63,6 +64,12 @@ def champs_qr_cache(donnees: bytes, reglages: tuple) -> dict[int, str]:
 
 
 @st.cache_data(show_spinner=False, max_entries=20)
+def champs_calcules_cache(donnees: bytes, reglages: tuple) -> list[calculs.CoutTransport]:
+    """Coût de transport théorique de chaque page et les valeurs dont il dépend."""
+    return calculs.champs_cout_transport(extraire(donnees) + texte_des_images(donnees, reglages))
+
+
+@st.cache_data(show_spinner=False, max_entries=20)
 def apercu_cache(donnees: bytes) -> list[tuple[str, bytes]]:
     return apercu(donnees, dpi=120)
 
@@ -111,6 +118,17 @@ if cle_modifs not in st.session_state["modifs"]:
                  "n'est plus lu avec les paramètres OCR actuels : elles sont ignorées, et "
                  "effacées à la prochaine saisie.", icon=":material/warning:", duration="long")
 modifs = st.session_state["modifs"][cle_modifs]
+
+# Coût de transport théorique = Poids net chargé × Coût TKM : recalculé à chaque exécution,
+# donc après chaque saisie (les callbacks passent avant). Le champ est en lecture seule ;
+# son état de widget est mis à jour ici, avant son affichage.
+champs_calcules = champs_calcules_cache(donnees, reglages)
+index_calcules = {c.cout for c in champs_calcules}
+changes_calcules = calculs.recalculer(tous, modifs, champs_calcules)
+for i in changes_calcules:
+    st.session_state[f"{prefixe}{i}"] = modifs.get(i, tous[i]["texte"])
+if changes_calcules:
+    cache.sauver_modifs(cle, modifs, tous)
 
 
 # --- Actions (callbacks : exécutés avant l'affichage, l'état est donc toujours à jour) -------
@@ -275,6 +293,9 @@ def aide(i: int) -> str | None:
     """Aide (?) seulement pour les champs qui en ont besoin : lus sur une image, ou
     comparés au QR code."""
     textes = []
+    if i in index_calcules:
+        textes.append(f"Calculé automatiquement : {calculs.FORMULE}, arrondi au franc. "
+                      "Modifiez le poids net chargé ou le coût TKM pour le changer.")
     if tous[i].get("ocr"):
         textes.append("Lu sur une image collée dans le PDF (OCR) : les espaces peuvent manquer. "
                       "Une fois modifié, la zone de l'image est masquée et le texte réécrit.")
@@ -291,9 +312,14 @@ def dessiner(c: mp.Champ) -> None:
               placeholder="Non renseigné sur le document")
         return
     cle_widget = f"{prefixe}{c.index}"
-    field(c.etiquette + (" :gray[:material/image:]" if tous[c.index].get("ocr") else ""),
-          cle_widget, modifs.get(c.index, tous[c.index]["texte"]), help=aide(c.index),
-          modifie=c.index in modifs, on_change=enregistrer, args=(c.index, cle_widget))
+    valeur = modifs.get(c.index, tous[c.index]["texte"])
+    if c.index in index_calcules and cle_widget in st.session_state:
+        valeur = ""  # valeur déjà posée dans l'état du widget par le recalcul (pas de doublon)
+    field(c.etiquette + (" :gray[:material/image:]" if tous[c.index].get("ocr") else "")
+          + (" :gray[:material/calculate:]" if c.index in index_calcules else ""),
+          cle_widget, valeur, help=aide(c.index),
+          modifie=c.index in modifs, on_change=enregistrer, args=(c.index, cle_widget),
+          disabled=c.index in index_calcules)
 
 
 dessiner.vides = 0
