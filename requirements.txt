@@ -9,3 +9,5 @@ opencv-python
 # Lecture (OCR) des images collées dans les PDF.
 rapidocr_onnxruntime
 onnxruntime
+# Tests (python -m pytest).
+pytest

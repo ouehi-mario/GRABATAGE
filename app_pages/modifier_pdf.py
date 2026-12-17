@@ -124,22 +124,30 @@ modifs = st.session_state["modifs"][cle_modifs]
 # son état de widget est mis à jour ici, avant son affichage.
 champs_calcules = champs_calcules_cache(donnees, reglages)
 index_calcules = {c.cout for c in champs_calcules}
+avant_calcul = {c.cout: modifs.get(c.cout, tous[c.cout]["texte"]) for c in champs_calcules}
 changes_calcules = calculs.recalculer(tous, modifs, champs_calcules)
 for i in changes_calcules:
     st.session_state[f"{prefixe}{i}"] = modifs.get(i, tous[i]["texte"])
+    journal.ajouter("calcul", nom_doc, calculs.FORMULE, champ="Coût de transport théorique",
+                    avant=avant_calcul[i], apres=modifs.get(i, tous[i]["texte"]))
 if changes_calcules:
     cache.sauver_modifs(cle, modifs, tous)
 
 
 # --- Actions (callbacks : exécutés avant l'affichage, l'état est donc toujours à jour) -------
-def enregistrer(i: int, cle_widget: str) -> None:
-    """Garde la modification en mémoire et dans le cache disque."""
+def enregistrer(i: int, cle_widget: str, etiquette: str = "") -> None:
+    """Garde la modification en mémoire et dans le cache disque, et la note à l'historique
+    (champ, valeur avant, valeur après, personne)."""
     texte = st.session_state[cle_widget]
+    avant = modifs.get(i, tous[i]["texte"])
     if texte == tous[i]["texte"]:
         modifs.pop(i, None)
     else:
         modifs[i] = texte
     cache.sauver_modifs(cle, modifs, tous)
+    if texte != avant:
+        journal.ajouter("modification", nom_doc, champ=etiquette or f"Texte n° {i}",
+                        avant=avant, apres=texte)
 
 
 QR_SUPERPOSE = "QR code superposé"
@@ -318,19 +326,26 @@ def dessiner(c: mp.Champ) -> None:
     field(c.etiquette + (" :gray[:material/image:]" if tous[c.index].get("ocr") else "")
           + (" :gray[:material/calculate:]" if c.index in index_calcules else ""),
           cle_widget, valeur, help=aide(c.index),
-          modifie=c.index in modifs, on_change=enregistrer, args=(c.index, cle_widget),
+          modifie=c.index in modifs, on_change=enregistrer, args=(c.index, cle_widget, c.etiquette),
           disabled=c.index in index_calcules)
 
 
 dessiner.vides = 0
 
 
-def enregistrer_tableau(cle_editeur: str, cellules: dict) -> None:
+def enregistrer_tableau(cle_editeur: str, cellules: dict, noms: dict) -> None:
     """Callback du tableau des quantités : chaque cellule modifiée devient une modification
-    de son morceau de texte, comme un champ (même logique que enregistrer)."""
+    de son morceau de texte, comme un champ (même logique que enregistrer).
+    noms : {index: « Rubrique – colonne »} pour l'historique."""
+    avant = {i: modifs.get(i, tous[i]["texte"]) for i in cellules.values()}
     ignorees = mp.appliquer_editions(st.session_state[cle_editeur]["edited_rows"], cellules,
                                      tous, modifs)
     cache.sauver_modifs(cle, modifs, tous)
+    for i, ancien in avant.items():
+        nouveau = modifs.get(i, tous[i]["texte"])
+        if nouveau != ancien:
+            journal.ajouter("modification", nom_doc, champ=noms.get(i, f"Texte n° {i}"),
+                            avant=ancien, apres=nouveau)
     if ignorees:
         st.toast("Cette cellule est vide sur le document : il n'y a pas de texte à remplacer.",
                  icon=":material/info:")
@@ -344,7 +359,7 @@ def dessiner_tableau(t: dict, num_page: int) -> None:
     """Tableau des quantités : en-têtes fixes, une ligne par rubrique, rubrique en lecture
     seule, quantités alignées à droite au format du document (format français)."""
     colonnes = [mp.COLONNE_RUBRIQUE] + t["colonnes"]
-    lignes, cellules, modifiees = [], {}, []
+    lignes, cellules, modifiees, noms = [], {}, [], {}
     for n, r in enumerate(t["rangees"]):
         rubrique = mp.etiquette_libelle(modifs.get(r["rubrique"], tous[r["rubrique"]]["texte"]))
         ligne = {mp.COLONNE_RUBRIQUE: rubrique}
@@ -353,6 +368,7 @@ def dessiner_tableau(t: dict, num_page: int) -> None:
             ligne[col] = "" if i is None else modifs.get(i, tous[i]["texte"]).strip()
             if i is not None:
                 cellules[(n, col)] = i
+                noms[i] = f"{rubrique} – {col}"
                 if i in modifs:
                     modifiees.append(f"{rubrique} – {col}")
         lignes.append(ligne)
@@ -366,7 +382,7 @@ def dessiner_tableau(t: dict, num_page: int) -> None:
     cle_editeur = f"{prefixe}quantites_{num_page}"
     st.data_editor(pd.DataFrame(lignes, columns=colonnes), key=cle_editeur, hide_index=True,
                    num_rows="fixed", column_config=config, width="stretch",
-                   on_change=enregistrer_tableau, args=(cle_editeur, cellules),
+                   on_change=enregistrer_tableau, args=(cle_editeur, cellules, noms),
                    alt="Tableau des quantités du connaissement")
     if modifiees:
         st.caption(":orange[● modifié] " + " · ".join(modifiees))

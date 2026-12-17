@@ -123,7 +123,8 @@ with col_gauche:
 
 with col_droite:
     st.subheader(":material/history: Dernières opérations", anchor=False)
-    operations = journal.lire(12)
+    # les modifications champ par champ sont détaillées sur la page « Historique »
+    operations = [op for op in journal.lire() if op["type"] not in journal.TYPES_CHAMP][:12]
     if not operations:
         st.caption("Aucune opération enregistrée pour l'instant. Les ajouts, validations, "
                    "téléchargements et lectures de QR codes apparaîtront ici.")
@@ -134,4 +135,4 @@ with col_droite:
                 st.markdown(f"{icone} **{libelle}**" + (f" — {op['document']}" if op["document"] else "")
                             + (f"  \n:gray[{op['detail']}]" if op["detail"] else ""))
                 st.space("stretch")
-                st.caption(op["date"], width="content")
+                st.caption(op["date"][:16], width="content")

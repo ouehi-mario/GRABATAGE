@@ -240,5 +240,6 @@ else:
                           "Vider le cache", vider_documents)
             if st.button("Vider le journal des opérations", icon=":material/history_toggle_off:",
                          disabled=not journal.lire()):
-                confirmer("Effacer définitivement l'historique des opérations du tableau de bord ?",
+                confirmer("Effacer définitivement l'historique des opérations (tableau de bord et "
+                          "page « Historique des modifications ») ?",
                           "Vider le journal", vider_journal)

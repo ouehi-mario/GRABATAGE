@@ -7,6 +7,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import journal
 import ocr_images
 import parametres
 
@@ -28,12 +29,31 @@ page = st.navigation({
         st.Page("app_pages/modifier_pdf.py", title="Modifier un PDF", icon=":material/edit_document:"),
         st.Page("app_pages/superposer_qr.py", title="Superposer un QR code", icon=":material/layers:"),
     ],
+    "Suivi": [
+        st.Page("app_pages/historique.py", title="Historique des modifications",
+                icon=":material/manage_history:"),
+    ],
     "Outils": [
         st.Page("app_pages/generer_qr.py", title="Générer un QR code", icon=":material/qr_code_2:"),
         st.Page("app_pages/integrations.py", title="Intégrations et paramètres",
                 icon=":material/extension:"),
     ],
 })
+
+# Personne qui travaille : notée avec chaque opération (page « Historique des modifications »).
+# Avec la connexion Streamlit (st.login), c'est le compte connecté ; sinon un nom saisi ici,
+# gardé pendant la session.
+with st.sidebar.container(key="identite"):
+    try:
+        connecte = st.user.is_logged_in
+    except Exception:  # connexion non configurée
+        connecte = False
+    if connecte:
+        st.caption(f":material/person: {journal.utilisateur_courant()}")
+    else:
+        st.text_input("Votre nom", key="utilisateur", placeholder="Prénom Nom",
+                      icon=":material/person:",
+                      help="Noté avec chaque modification dans l'historique.")
 
 # État des moteurs, sur toutes les pages : écrit avant page.run() (une page peut arrêter le
 # script avec st.stop()), mais affiché en bas de la barre latérale (styles/app.css).
