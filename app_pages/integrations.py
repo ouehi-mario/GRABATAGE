@@ -1,5 +1,7 @@
 import importlib.metadata
 import io
+import subprocess
+import sys
 import time
 
 import numpy as np
@@ -16,11 +18,25 @@ entete("Intégrations et paramètres",
        ":material/extension:")
 
 
-def version(paquet: str) -> str | None:
-    try:
-        return importlib.metadata.version(paquet)
-    except importlib.metadata.PackageNotFoundError:
-        return None
+def version(*paquets: str) -> str | None:
+    """Version du premier paquet installé parmi `paquets` (un même module peut venir de
+    plusieurs paquets : opencv-python sur Streamlit Cloud, opencv-python-headless en local)."""
+    for paquet in paquets:
+        try:
+            return importlib.metadata.version(paquet)
+        except importlib.metadata.PackageNotFoundError:
+            continue
+    return None
+
+
+def commande_installation(paquet: str) -> str:
+    """Commande pip pour l'interpréteur qui fait tourner l'application (Windows ou Linux).
+
+    rapidocr_onnxruntime dépend d'opencv-python : si c'est opencv-python-headless qui est
+    installé, --no-deps évite d'installer un second OpenCV par-dessus (ses autres
+    dépendances sont déjà dans requirements.txt)."""
+    sans_dependances = " --no-deps" if version("opencv-python-headless") else ""
+    return subprocess.list2cmdline([sys.executable]) + f" -m pip install{sans_dependances} {paquet}"
 
 
 # --- Tests réels de chaque moteur -----------------------------------------------------------
@@ -82,7 +98,8 @@ MOTEURS = [
         "test": tester_pdf, "etat": "actif",
     },
     {
-        "nom": "OpenCV", "icone": ":material/qr_code_scanner:", "paquet": "opencv-python-headless",
+        "nom": "OpenCV", "icone": ":material/qr_code_scanner:",
+        "paquet": ("opencv-python", "opencv-python-headless", "opencv-contrib-python"),
         "role": "Détection et décodage des QR codes sur les photos et les pages de PDF.",
         "utilise": "Lire les QR codes · Contrôle QR · Superposer un QR code",
         "test": tester_qr, "etat": "actif",
@@ -94,7 +111,7 @@ MOTEURS = [
         "utilise": "Contrôle QR · Modifier un PDF · Superposer un QR code",
         "test": tester_ocr,
         "etat": "actif" if ocr_installe and p["ocr_actif"] else ("desactive" if ocr_installe else "absent"),
-        "installation": ".venv\\Scripts\\python.exe -m pip install --no-deps rapidocr_onnxruntime",
+        "installation": commande_installation("rapidocr_onnxruntime"),
     },
     {
         "nom": "segno", "icone": ":material/qr_code_2:", "paquet": "segno",
@@ -131,7 +148,8 @@ if onglet.endswith("Moteurs"):
     with st.container(horizontal=True, gap="medium"):
         for m in MOTEURS:
             libelle, icone_etat, couleur = ETATS[m["etat"]]
-            v = version(m["paquet"]) if m["paquet"] else None
+            paquets = m["paquet"] if isinstance(m["paquet"], tuple) else (m["paquet"],)
+            v = version(*paquets) if m["paquet"] else None
             with st.container(border=True, width=360, height="stretch"):
                 with st.container(horizontal=True, vertical_alignment="center"):
                     st.markdown(f"#### {m['icone']} {m['nom']}")
@@ -143,8 +161,9 @@ if onglet.endswith("Moteurs"):
                             f"aucun accès réseau]"
                             + (f"  \n:gray[:material/sell: Version {v}]" if v else ""))
                 if m["etat"] == "absent":
-                    st.caption("Pour l'installer, lancez dans un terminal :")
-                    st.code(m["installation"], language="powershell")
+                    st.caption("Pour l'installer sur ce poste, lancez dans un terminal (en ligne, "
+                               "il est installé d'après requirements.txt) :")
+                    st.code(m["installation"], language=None, wrap_lines=True)
                 elif m["etat"] == "desactive":
                     st.caption("Réactivez-le dans l'onglet « Paramètres ».")
                 if st.button("Tester", key=f"test_{m['nom']}", icon=":material/play_arrow:",

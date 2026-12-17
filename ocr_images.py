@@ -7,8 +7,9 @@ editer_pdf.extraire(), marqués `"ocr": True`. Ils servent au contrôle, au
 découpage par section et peuvent être modifiés : editer_pdf.appliquer() masque
 alors la zone de l'image et écrit le nouveau texte par-dessus.
 
-Installation : pip install --no-deps rapidocr_onnxruntime
-(ses autres dépendances sont déjà dans requirements.txt).
+Installation : pip install rapidocr_onnxruntime (déjà dans requirements.txt). Avec
+opencv-python-headless, ajouter --no-deps pour ne pas installer un second OpenCV : ses
+autres dépendances sont déjà dans requirements.txt.
 """
 import re
 import unicodedata
