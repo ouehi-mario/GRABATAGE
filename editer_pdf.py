@@ -233,6 +233,8 @@ def appliquer(donnees, modifications):
     rapport : liste de dicts décrivant chaque modification (police utilisée, avertissements).
     Un texte lu sur une image ne peut pas être effacé de l'image : sa zone est recouverte
     d'un rectangle blanc, puis le nouveau texte est écrit par-dessus.
+    Un emplacement de champ vide (champs_vides, marqué "vide") n'a rien à effacer : le
+    texte y est seulement ajouté.
     """
     doc = pymupdf.open(stream=donnees, filetype="pdf")
     rapport = []
@@ -243,7 +245,7 @@ def appliquer(donnees, modifications):
     for num, modifs in par_page.items():
         page = doc[num]
         # 1) effacer l'ancien texte, sans fond blanc et sans toucher aux images ni aux traits
-        texte_pdf = [span for span, _ in modifs if not span.get("ocr")]
+        texte_pdf = [span for span, _ in modifs if not span.get("ocr") and not span.get("vide")]
         for span in texte_pdf:
             x0, y0, x1, y1 = span["bbox"]
             marge_y = (y1 - y0) * 0.2
@@ -266,8 +268,9 @@ def appliquer(donnees, modifications):
         cache = {}
         for span, nouveau in modifs:
             avertissements = []
+            avant = "(vide)" if span.get("vide") else span["texte"]
             if not nouveau.strip():
-                rapport.append({"Page": num + 1, "Avant": span["texte"], "Après": "(supprimé)",
+                rapport.append({"Page": num + 1, "Avant": avant, "Après": "(supprimé)",
                                 "Police utilisée": "-", "Remarque": ""})
                 continue
             if span.get("deux_points_ajoutes"):
@@ -288,14 +291,16 @@ def appliquer(donnees, modifications):
                                                      fontsize=span["taille"])
             except Exception:
                 largeur_apres = largeur_avant
-            if largeur_apres > largeur_avant * 1.15 and largeur_apres - largeur_avant > 3:
+            if span.get("vide"):
+                avertissements.append("texte ajouté dans un champ vide : vérifiez l'aperçu")
+            elif largeur_apres > largeur_avant * 1.15 and largeur_apres - largeur_avant > 3:
                 avertissements.append("texte plus long que l'original : risque de chevauchement")
             if "indisponible" in desc:
                 avertissements.append("police d'origine non disponible")
             if span.get("ocr"):
                 desc = f"{desc} — sur image (OCR)"
                 avertissements.append("texte d'une image : taille estimée, vérifiez l'aperçu")
-            rapport.append({"Page": num + 1, "Avant": span["texte"], "Après": nouveau,
+            rapport.append({"Page": num + 1, "Avant": avant, "Après": nouveau,
                             "Police utilisée": desc, "Remarque": " ; ".join(avertissements)})
 
     sortie = doc.tobytes(garbage=3, deflate=True)

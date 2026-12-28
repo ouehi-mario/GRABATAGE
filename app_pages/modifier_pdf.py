@@ -10,9 +10,8 @@ from coherence import (CORRESPONDANCES, TITRES_SECTIONS, comparer, decouper_sect
 import journal
 import mise_en_page as mp
 from composants import (ATTENTE, ERREUR, ICONES_SECTIONS, INACTIF, OK, afficher_controle,
-                        choisir_document, confirmer, entete, etapes, field, lire_qr,
-                        noter_telechargement, page_vide, reglages_ocr, render_section,
-                        texte_des_images)
+                        choisir_document, confirmer, entete, etapes, field, lire_qr, morceaux,
+                        noter_telechargement, page_vide, reglages_ocr, render_section)
 from editer_pdf import apercu, appliquer, extraire, grandes_images, localiser_qr, remplacer_qr, structurer
 from lire_qrcode import analyser
 
@@ -44,16 +43,16 @@ def structurer_cache(donnees: bytes) -> list[dict]:
 
 @st.cache_data(show_spinner=False, max_entries=20)
 def sections_cache(donnees: bytes, reglages: tuple) -> dict[int, list]:
-    """Sections du document ; les index renvoient à `tous` (texte du PDF puis texte lu
-    sur les images collées). `reglages` (reglages_ocr()) fait partie de la clé du cache :
+    """Sections du document ; les index renvoient à `tous` (texte du PDF, texte lu sur
+    les images collées, puis emplacements des champs vides). `reglages` (reglages_ocr()) fait partie de la clé du cache :
     le texte OCR, donc les index, en dépendent."""
-    return decouper_sections(extraire(donnees) + texte_des_images(donnees, reglages))
+    return decouper_sections(morceaux(donnees, reglages))
 
 
 @st.cache_data(show_spinner=False, max_entries=20)
 def champs_qr_cache(donnees: bytes, reglages: tuple) -> dict[int, str]:
     """{index du morceau de texte: champ du QR code auquel il est comparé} (pour l'aide)."""
-    tous = extraire(donnees) + texte_des_images(donnees, reglages)
+    tous = morceaux(donnees, reglages)
     par_section = valeurs_par_section(tous, index=True)
     resultat = {}
     for nom, (section, alias, _type) in CORRESPONDANCES.items():
@@ -66,7 +65,7 @@ def champs_qr_cache(donnees: bytes, reglages: tuple) -> dict[int, str]:
 @st.cache_data(show_spinner=False, max_entries=20)
 def champs_calcules_cache(donnees: bytes, reglages: tuple) -> list[calculs.CoutTransport]:
     """Coût de transport théorique de chaque page et les valeurs dont il dépend."""
-    return calculs.champs_cout_transport(extraire(donnees) + texte_des_images(donnees, reglages))
+    return calculs.champs_cout_transport(morceaux(donnees, reglages))
 
 
 @st.cache_data(show_spinner=False, max_entries=20)
@@ -99,11 +98,10 @@ if not spans:
                "Il ne peut pas être modifié ici.", title="Pas de texte modifiable")
     st.stop()
 
-# texte du PDF puis texte lu (OCR) sur les images collées : les modifications sont
-# indexées dans cette liste complète
+# texte du PDF, texte lu (OCR) sur les images collées, puis emplacements des champs vides
+# (libellé imprimé sans valeur) : les modifications sont indexées dans cette liste complète
 reglages = reglages_ocr()
-ocr = texte_des_images(donnees, reglages)
-tous = spans + ocr
+tous = morceaux(donnees, reglages)
 # préfixe des clés de widgets : un index ne désigne le même morceau qu'à réglages égaux
 prefixe = f"t_{cle}_{abs(hash(reglages))}_"
 
@@ -301,6 +299,9 @@ def aide(i: int) -> str | None:
     """Aide (?) seulement pour les champs qui en ont besoin : lus sur une image, ou
     comparés au QR code."""
     textes = []
+    if tous[i].get("vide"):
+        textes.append("Vide sur le document : le texte saisi sera ajouté après le libellé, "
+                      "avec la police et la taille des valeurs voisines.")
     if i in index_calcules:
         textes.append(f"Calculé automatiquement : {calculs.FORMULE}, arrondi au franc. "
                       "Modifiez le poids net chargé ou le coût TKM pour le changer.")
@@ -324,10 +325,13 @@ def dessiner(c: mp.Champ) -> None:
     if c.index in index_calcules and cle_widget in st.session_state:
         valeur = ""  # valeur déjà posée dans l'état du widget par le recalcul (pas de doublon)
     field(c.etiquette + (" :gray[:material/image:]" if tous[c.index].get("ocr") else "")
+          + (" :gray[:material/add_notes:]" if tous[c.index].get("vide") else "")
           + (" :gray[:material/calculate:]" if c.index in index_calcules else ""),
           cle_widget, valeur, help=aide(c.index),
           modifie=c.index in modifs, on_change=enregistrer, args=(c.index, cle_widget, c.etiquette),
-          disabled=c.index in index_calcules)
+          disabled=c.index in index_calcules,
+          placeholder="Vide sur le document : saisissez pour ajouter"
+          if tous[c.index].get("vide") else None)
 
 
 dessiner.vides = 0

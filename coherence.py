@@ -206,6 +206,12 @@ def valeur_imprimee(par_section, nom_champ):
     return next((valeurs[a] for a in alias if a in valeurs), None)
 
 
+def _vide_non_rempli(span):
+    """Emplacement d'un champ vide du document (champs_vides) où rien n'a été saisi : il ne
+    donne aucune valeur imprimée (le QR garde la sienne, il n'est pas « différent »)."""
+    return bool(span.get("vide")) and not span["texte"].strip()
+
+
 def comparer(texte_qr, spans):
     """Liste de lignes {Champ, Section, QR code, Texte imprimé, Lu sur, Statut}, ou None si
     le QR n'a pas le format attendu.
@@ -216,7 +222,8 @@ def comparer(texte_qr, spans):
     if not complet:
         return None
     par_index = valeurs_par_section(spans, index=True)
-    par_section = {nom: {k: spans[i]["texte"] for k, i in v.items()} for nom, v in par_index.items()}
+    par_section = {nom: {k: spans[i]["texte"] for k, i in v.items() if not _vide_non_rempli(spans[i])}
+                   for nom, v in par_index.items()}
     resultat = []
     for nom, val_qr in lignes:
         section, alias, type_ = CORRESPONDANCES.get(nom, (None, [], "texte"))
@@ -261,7 +268,8 @@ def qr_corrige(texte_qr, spans):
     if not analyser(texte_qr)[1]:
         return None, []
     champs = decouper_qr(texte_qr)
-    par_section = valeurs_par_section(spans)
+    par_section = {nom: {k: spans[i]["texte"] for k, i in v.items() if not _vide_non_rempli(spans[i])}
+                   for nom, v in valeurs_par_section(spans, index=True).items()}
     nouvelles, changes = {}, []
     for pos, nom in CHAMPS_QR.items():
         imprime = valeur_imprimee(par_section, nom)

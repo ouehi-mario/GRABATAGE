@@ -7,6 +7,7 @@ import pandas as pd
 import streamlit as st
 
 import cache_docs as cache
+import champs_vides
 import journal
 import ocr_images
 import parametres
@@ -63,6 +64,17 @@ def texte_des_images(donnees: bytes, reglages: tuple | None = None) -> list[dict
     return _ocr(donnees, reglages[0]) if reglages else []
 
 
+@st.cache_data(show_spinner=False, max_entries=20)
+def morceaux(donnees: bytes, reglages: tuple | None = None) -> list[dict]:
+    """Tous les morceaux de texte modifiables, dans l'ordre où les modifications sont
+    indexées : texte du PDF, texte lu sur les images (OCR), puis emplacements des champs
+    vides (champs_vides). `reglages` : ceux de reglages_ocr() (lus s'ils manquent)."""
+    if reglages is None:
+        reglages = reglages_ocr()
+    base = extraire(donnees) + texte_des_images(donnees, reglages)
+    return base + champs_vides.emplacements_vides(base)
+
+
 @st.cache_data(show_spinner="Lecture des QR codes...", max_entries=50)
 def _qr(nom: str, donnees: bytes, dpi: int) -> list[tuple[str, list[str]]]:
     return [(ou, decoder(img)) for ou, img in images_depuis_octets(nom, donnees, dpi)]
@@ -76,7 +88,7 @@ def lire_qr(nom: str, donnees: bytes) -> list[tuple[str, list[str]]]:
 def etat_document(cle: str) -> dict:
     """Résumé d'un document en cache pour le tableau de bord."""
     donnees = cache.charger_pdf(cle)
-    origine = extraire(donnees) + texte_des_images(donnees)
+    origine = morceaux(donnees)
     modifs = cache.charger_modifs(cle, origine)
     # texte actuel, modifications en cours comprises (comme sur « Modifier un PDF »)
     tous = [dict(s, texte=modifs.get(i, s["texte"])) for i, s in enumerate(origine)]
