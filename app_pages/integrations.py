@@ -1,5 +1,6 @@
 import importlib.metadata
 import io
+import os
 import subprocess
 import sys
 import time
@@ -209,12 +210,27 @@ elif onglet.endswith("Paramètres"):
 # --- Stockage --------------------------------------------------------------------------------
 else:
     docs = cache.lister()
-    taille = sum(f.stat().st_size for f in cache.DOSSIER.glob("*")) if cache.DOSSIER.exists() else 0
+    taille = (sum(f.stat().st_size for f in cache.DOSSIER.rglob("*") if f.is_file())
+              if cache.DOSSIER.exists() else 0)
     with st.container(horizontal=True, gap="medium"):
-        st.metric("Documents en cache", len(docs), icon=":material/folder:", border=True)
+        st.metric("Connaissements originaux", len(docs), icon=":material/folder:", border=True)
+        st.metric("Connaissements modifiés", sum(1 for d in docs if d["modifie"]),
+                  icon=":material/folder_special:", border=True)
         st.metric("Espace utilisé", f"{taille / 1e6:.1f} Mo", icon=":material/hard_drive:", border=True)
         st.metric("Opérations au journal", len(journal.lire()), icon=":material/history:", border=True)
-    st.caption(f":material/folder: Dossier du cache : `{cache.DOSSIER}`")
+
+    def ouvrir_dossier(dossier):
+        dossier.mkdir(parents=True, exist_ok=True)
+        os.startfile(dossier)  # Windows uniquement (bouton masqué ailleurs)
+
+    # Les PDF y sont rangés sous le nom du document : originaux et modifiés à part
+    for titre, icone, dossier in [("Connaissements originaux", ":material/folder:", cache.dossier_originaux()),
+                                  ("Connaissements modifiés", ":material/folder_special:", cache.dossier_modifies())]:
+        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+            st.caption(f"{icone} {titre} : `{dossier}`")
+            if hasattr(os, "startfile"):
+                st.button("Ouvrir", key=f"ouvrir_{dossier.name}", icon=":material/folder_open:",
+                          type="tertiary", on_click=ouvrir_dossier, args=(dossier,))
 
     def vider_documents():
         for d in cache.lister():

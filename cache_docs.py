@@ -1,27 +1,106 @@
-"""Cache disque des PDF à modifier : le document, les modifications en cours
-et le dernier PDF validé sont gardés dans le dossier `cache/`, pour les retrouver
-après un changement de page ou un redémarrage de l'application."""
+"""Cache disque des connaissements : les PDF d'origine, les PDF modifiés et le suivi des
+modifications sont gardés dans le dossier `cache/`, pour les retrouver après un changement
+de page ou un redémarrage de l'application.
+
+Rangement :
+    cache/originaux/   connaissements d'origine, sous leur nom (ex. « ECAM SC81.pdf »)
+    cache/modifies/    connaissements modifiés (ex. « ECAM SC81_modifie.pdf »)
+    cache/suivi/       une fiche par document (<clé>.json) : nom, fichiers, modifications
+La clé d'un document est l'empreinte MD5 de son contenu.
+"""
 import hashlib
 import json
+import os
+import re
 from datetime import datetime
 from pathlib import Path
 
 DOSSIER = Path(__file__).parent / "cache"
+ORIGINAUX, MODIFIES, SUIVI = "originaux", "modifies", "suivi"
+SUFFIXE_MODIFIE = "_modifie"
 
 
-def _chemin(cle, suffixe):
-    return DOSSIER / f"{cle}{suffixe}"
+def dossier_originaux() -> Path:
+    return DOSSIER / ORIGINAUX
+
+
+def dossier_modifies() -> Path:
+    return DOSSIER / MODIFIES
+
+
+def _fiche(cle):
+    return DOSSIER / SUIVI / f"{cle}.json"
 
 
 def _lire_infos(cle):
+    _migrer()
     try:
-        return json.loads(_chemin(cle, ".json").read_text(encoding="utf-8"))
+        return json.loads(_fiche(cle).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
 
 def _ecrire_infos(cle, infos):
-    _chemin(cle, ".json").write_text(json.dumps(infos, ensure_ascii=False, indent=1), encoding="utf-8")
+    _fiche(cle).parent.mkdir(parents=True, exist_ok=True)
+    _fiche(cle).write_text(json.dumps(infos, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _nom_fichier(nom):
+    """Nom de document -> nom de fichier sans extension, valable sous Windows et Linux."""
+    base = re.sub(r"\.pdf$", "", Path(str(nom)).name, flags=re.IGNORECASE)
+    base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).strip(" .")
+    return base[:120] or "document"
+
+
+def _libre(dossier, base, suffixe=""):
+    """Premier nom « base.pdf », « base (2).pdf »... absent du dossier."""
+    n = 1
+    while True:
+        nom = f"{base}{'' if n == 1 else f' ({n})'}{suffixe}.pdf"
+        if not (dossier / nom).exists():
+            return nom
+        n += 1
+
+
+def _chemin_original(cle, infos=None):
+    infos = infos if infos is not None else (_lire_infos(cle) or {})
+    return dossier_originaux() / infos["fichier"] if infos.get("fichier") else None
+
+
+def _chemin_modifie(cle, infos=None):
+    infos = infos if infos is not None else (_lire_infos(cle) or {})
+    return dossier_modifies() / infos["fichier_modifie"] if infos.get("fichier_modifie") else None
+
+
+_migre = set()
+
+
+def _migrer():
+    """Ancien rangement (cache/<clé>.pdf, <clé>_modifie.pdf, <clé>.json, tout à plat) ->
+    dossiers originaux / modifies / suivi. Sans effet si rien n'est à déplacer."""
+    if DOSSIER in _migre or not DOSSIER.exists():
+        return
+    _migre.add(DOSSIER)
+    for ancien_json in DOSSIER.glob("*.json"):
+        cle = ancien_json.stem
+        pdf = DOSSIER / f"{cle}.pdf"
+        if not re.fullmatch(r"[0-9a-f]{32}", cle) or not pdf.exists():
+            continue  # journal.json, parametres.json...
+        try:
+            infos = json.loads(ancien_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        base = _nom_fichier(infos.get("nom", "document"))
+        dossier_originaux().mkdir(parents=True, exist_ok=True)
+        infos["fichier"] = _libre(dossier_originaux(), base)
+        os.replace(pdf, dossier_originaux() / infos["fichier"])
+        modifie = DOSSIER / f"{cle}_modifie.pdf"
+        if modifie.exists():
+            dossier_modifies().mkdir(parents=True, exist_ok=True)
+            infos["fichier_modifie"] = _libre(dossier_modifies(), base, SUFFIXE_MODIFIE)
+            os.replace(modifie, dossier_modifies() / infos["fichier_modifie"])
+        _ecrire_infos(cle, infos)
+        ancien_json.unlink()
 
 
 # Les modifications sont indexées par la position du morceau de texte dans la liste
@@ -60,32 +139,40 @@ def _decoder(modifs, ancres, tous):
 
 
 def enregistrer_document(nom, donnees):
-    """Met le PDF en cache (s'il n'y est pas déjà) et renvoie sa clé."""
-    DOSSIER.mkdir(exist_ok=True)
+    """Met le PDF dans « originaux » (s'il n'y est pas déjà) et renvoie sa clé."""
+    _migrer()
     cle = hashlib.md5(donnees).hexdigest()
-    if not _chemin(cle, ".pdf").exists():
-        _chemin(cle, ".pdf").write_bytes(donnees)
-    if _lire_infos(cle) is None:
-        _ecrire_infos(cle, {"nom": nom, "date": datetime.now().strftime("%d/%m/%Y %H:%M"),
-                            "modifs": {}})
+    infos = _lire_infos(cle)
+    if infos is None or not (_chemin_original(cle, infos) or Path()).is_file():
+        infos = infos or {"nom": nom, "date": datetime.now().strftime("%d/%m/%Y %H:%M"),
+                          "modifs": {}}
+        dossier_originaux().mkdir(parents=True, exist_ok=True)
+        infos["fichier"] = _libre(dossier_originaux(), _nom_fichier(nom))
+        (dossier_originaux() / infos["fichier"]).write_bytes(donnees)
+        _ecrire_infos(cle, infos)
     return cle
 
 
 def lister():
     """Documents en cache, du plus récent au plus ancien."""
-    if not DOSSIER.exists():
+    _migrer()
+    if not (DOSSIER / SUIVI).exists():
         return []
     docs = []
-    for f in DOSSIER.glob("*.json"):
+    for f in (DOSSIER / SUIVI).glob("*.json"):
         infos = _lire_infos(f.stem)
-        if infos and _chemin(f.stem, ".pdf").exists():
+        original = _chemin_original(f.stem, infos or {})
+        if infos and original and original.is_file():
+            modifie = _chemin_modifie(f.stem, infos)
             docs.append({"cle": f.stem, "nom": infos["nom"], "date": infos["date"],
-                         "nb_modifs": len(infos.get("modifs", {})), "mtime": f.stat().st_mtime})
+                         "nb_modifs": len(infos.get("modifs", {})), "mtime": f.stat().st_mtime,
+                         "original": original,
+                         "modifie": modifie if modifie and modifie.is_file() else None})
     return sorted(docs, key=lambda d: d["mtime"], reverse=True)
 
 
 def charger_pdf(cle):
-    return _chemin(cle, ".pdf").read_bytes()
+    return _chemin_original(cle).read_bytes()
 
 
 def nom_document(cle):
@@ -114,8 +201,14 @@ def sauver_modifs(cle, modifs, tous=None):
 
 
 def sauver_resultat(cle, pdf, rapport, modifs, tous=None):
-    _chemin(cle, "_modifie.pdf").write_bytes(pdf)
+    """Écrit le PDF modifié dans « modifies » (en remplaçant la version précédente)."""
     infos = _lire_infos(cle) or {}
+    if not infos.get("fichier_modifie"):
+        dossier_modifies().mkdir(parents=True, exist_ok=True)
+        base = Path(infos.get("fichier") or _nom_fichier(infos.get("nom", "document"))).stem
+        infos["fichier_modifie"] = _libre(dossier_modifies(), base, SUFFIXE_MODIFIE)
+    dossier_modifies().mkdir(parents=True, exist_ok=True)
+    _chemin_modifie(cle, infos).write_bytes(pdf)
     donnees, ancres = _encoder(modifs, tous)
     infos["resultat"] = {"rapport": rapport, "modifs": donnees, "ancres": ancres}
     _ecrire_infos(cle, infos)
@@ -124,13 +217,15 @@ def sauver_resultat(cle, pdf, rapport, modifs, tous=None):
 def charger_resultat(cle, tous=None):
     """(pdf modifié, rapport, modifs utilisées) ou None (voir charger_modifs pour `tous`)."""
     infos = _lire_infos(cle) or {}
-    if "resultat" not in infos or not _chemin(cle, "_modifie.pdf").exists():
+    modifie = _chemin_modifie(cle, infos)
+    if "resultat" not in infos or not modifie or not modifie.is_file():
         return None
     r = infos["resultat"]
-    return (_chemin(cle, "_modifie.pdf").read_bytes(), r["rapport"],
-            _decoder(r["modifs"], r.get("ancres"), tous))
+    return (modifie.read_bytes(), r["rapport"], _decoder(r["modifs"], r.get("ancres"), tous))
 
 
 def supprimer(cle):
-    for suffixe in (".pdf", ".json", "_modifie.pdf"):
-        _chemin(cle, suffixe).unlink(missing_ok=True)
+    infos = _lire_infos(cle) or {}
+    for chemin in (_chemin_original(cle, infos), _chemin_modifie(cle, infos), _fiche(cle)):
+        if chemin:
+            chemin.unlink(missing_ok=True)
