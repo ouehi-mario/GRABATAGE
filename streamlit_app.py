@@ -30,6 +30,8 @@ page = st.navigation({
         st.Page("app_pages/superposer_qr.py", title="Superposer un QR code", icon=":material/layers:"),
     ],
     "Suivi": [
+        st.Page("app_pages/liens_documents.py", title="Originaux et modifiés",
+                icon=":material/account_tree:"),
         st.Page("app_pages/historique.py", title="Historique des modifications",
                 icon=":material/manage_history:"),
     ],
