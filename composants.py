@@ -215,6 +215,51 @@ def noter_telechargement(document: str, detail: str = "") -> None:
 
 
 # --- Sélecteur de document (barre latérale) --------------------------------------------------
+def generation(cle: str) -> int:
+    """Numéro de « génération » des champs d'un document, dans les clés de ses widgets."""
+    return st.session_state.get("generations", {}).get(cle, 0)
+
+
+def oublier_saisies(cle: str) -> None:
+    """Remise à zéro des champs d'un document (retour à l'original, annulation, nouveau dépôt).
+
+    Effacer l'état des widgets ne suffit pas : le navigateur garde la dernière valeur saisie
+    et la renverrait au clic suivant, ce qui réappliquerait l'ancienne modification. Changer
+    la génération donne aux champs de nouvelles clés : ils repartent du texte imprimé."""
+    gens = st.session_state.setdefault("generations", {})
+    gens[cle] = gens.get(cle, 0) + 1
+    for k in [k for k in st.session_state.get("modifs", {}) if k[0] == cle]:
+        del st.session_state["modifs"][k]
+    for k in [k for k in st.session_state if str(k).startswith(f"t_{cle}_")]:
+        del st.session_state[k]
+
+
+def _deposer() -> None:
+    """Callback du dépôt d'un PDF : l'enregistre une seule fois et le sélectionne.
+
+    Un PDF dont le contenu est déjà en cache repart de l'original propre : ses anciennes
+    modifications et son PDF modifié sont effacés."""
+    cle_widget = f"ajout_pdf_{st.session_state.get('nb_depots', 0)}"
+    fichier = st.session_state.get(cle_widget)
+    st.session_state["nb_depots"] = st.session_state.get("nb_depots", 0) + 1
+    if not fichier:
+        return
+    donnees = fichier.getvalue()
+    cle = cache.cle_document(donnees)
+    deja = cache.contient(cle)
+    cache.enregistrer_document(fichier.name, donnees, repartir_de_l_original=True)
+    oublier_saisies(cle)  # modifications en mémoire et valeurs des champs : on repart de zéro
+    st.session_state["doc_choisi"] = cle
+    if deja:
+        journal.ajouter("ajout", fichier.name,
+                        "déjà en cache : reparti de l'original (modifications et PDF modifié effacés)")
+        st.toast(f"« {fichier.name} » était déjà en cache : il repart de l'original, sans "
+                 "modification.", icon=":material/restore:")
+    else:
+        journal.ajouter("ajout", fichier.name)
+        st.toast(f"« {fichier.name} » ajouté au cache.", icon=":material/upload_file:")
+
+
 def choisir_document():
     """Sélecteur de document partagé par les pages d'édition, dans la barre latérale.
 
@@ -225,14 +270,11 @@ def choisir_document():
         # même style que les titres de groupe du menu (styles/app.css)
         with st.container(key="titre_document"):
             st.markdown("Document")
-        fichier = st.file_uploader("Ajouter un PDF", type=["pdf"], key="ajout_pdf")
-        if fichier:
-            cle_upload = cache.enregistrer_document(fichier.name, fichier.getvalue())
-            if st.session_state.get("dernier_upload") != cle_upload:
-                st.session_state["dernier_upload"] = cle_upload
-                st.session_state["doc_choisi"] = cle_upload
-                journal.ajouter("ajout", fichier.name)
-                st.toast(f"« {fichier.name} » ajouté au cache.", icon=":material/upload_file:")
+        # clé changée après chaque dépôt : la zone se vide, et le fichier n'est enregistré
+        # qu'une fois (sinon il revenait dans le cache à chaque action, même retiré)
+        st.file_uploader("Ajouter un PDF", type=["pdf"],
+                         key=f"ajout_pdf_{st.session_state.get('nb_depots', 0)}",
+                         on_change=_deposer)
 
         docs = {d["cle"]: d for d in cache.lister()}
         if not docs:

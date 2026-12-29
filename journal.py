@@ -25,6 +25,7 @@ TYPES = {
     "lecture": ("QR codes lus", ":material/qr_code_scanner:"),
     "generation": ("QR code généré", ":material/qr_code_2:"),
     "annulation": ("Modifications annulées", ":material/undo:"),
+    "retour_original": ("Retour à l'original", ":material/restore:"),
     "suppression": ("Document retiré du cache", ":material/delete:"),
     "parametres": ("Paramètres modifiés", ":material/settings:"),
 }

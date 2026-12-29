@@ -10,8 +10,9 @@ from coherence import (CORRESPONDANCES, TITRES_SECTIONS, comparer, decouper_sect
 import journal
 import mise_en_page as mp
 from composants import (ATTENTE, ERREUR, ICONES_SECTIONS, INACTIF, OK, afficher_controle,
-                        choisir_document, confirmer, entete, etapes, field, lire_qr, morceaux,
-                        noter_telechargement, page_vide, reglages_ocr, render_section)
+                        choisir_document, confirmer, entete, etapes, field, generation, lire_qr,
+                        morceaux, noter_telechargement, oublier_saisies, page_vide, reglages_ocr,
+                        render_section)
 from editer_pdf import apercu, appliquer, extraire, grandes_images, localiser_qr, remplacer_qr, structurer
 from lire_qrcode import analyser
 
@@ -102,8 +103,9 @@ if not spans:
 # (libellé imprimé sans valeur) : les modifications sont indexées dans cette liste complète
 reglages = reglages_ocr()
 tous = morceaux(donnees, reglages)
-# préfixe des clés de widgets : un index ne désigne le même morceau qu'à réglages égaux
-prefixe = f"t_{cle}_{abs(hash(reglages))}_"
+# préfixe des clés de widgets : un index ne désigne le même morceau qu'à réglages égaux ;
+# la génération change à chaque remise à zéro (voir composants.oublier_saisies)
+prefixe = f"t_{cle}_{generation(cle)}_{abs(hash(reglages))}_"
 
 cle_modifs = (cle, reglages)
 if cle_modifs not in st.session_state["modifs"]:
@@ -195,10 +197,21 @@ def annuler_tout() -> None:
     n = len(modifs)
     modifs.clear()
     cache.sauver_modifs(cle, modifs, tous)
-    for k in [k for k in st.session_state if str(k).startswith(f"t_{cle}_")]:
-        del st.session_state[k]
+    oublier_saisies(cle)
     journal.ajouter("annulation", nom_doc, f"{n} modification(s)")
     st.toast("Modifications annulées.", icon=":material/undo:")
+
+
+def revenir_original() -> None:
+    """Remet le document dans son état d'origine : modifications effacées et PDF modifié
+    supprimé. L'original n'a jamais été touché ; il reste en cache."""
+    n = len(modifs)
+    modifs.clear()
+    cache.sauver_modifs(cle, modifs, tous)
+    cache.supprimer_resultat(cle)
+    oublier_saisies(cle)
+    journal.ajouter("retour_original", nom_doc, f"{n} modification(s) effacée(s), PDF modifié supprimé")
+    st.toast("Document revenu à l'original.", icon=":material/restore:")
 
 
 def retirer() -> None:
@@ -251,6 +264,12 @@ with st.container(horizontal=True, vertical_alignment="center", gap="small"):
         help=None if a_jour or not resultat else
         "Ce PDF ne contient pas les dernières modifications : validez d'abord.",
     )
+    st.download_button(
+        "Original", donnees, file_name=nom_doc, mime="application/pdf",
+        icon=":material/description:", type="secondary",
+        on_click=noter_telechargement, args=(nom_doc, "PDF original"),
+        help="Télécharge le connaissement d'origine, tel qu'il a été ajouté (jamais modifié).",
+    )
     with st.popover("Options", icon=":material/tune:", type="secondary"):
         st.toggle("Mettre à jour le QR code", value=True, key="auto_qr",
                   help="À la validation, si le texte imprimé ne correspond plus au QR code, un "
@@ -259,7 +278,8 @@ with st.container(horizontal=True, vertical_alignment="center", gap="small"):
         editer_libelles = st.toggle("Modifier aussi les libellés", key="editer_libelles",
                                     help="Affiche aussi les libellés imprimés (« Représentant : », "
                                          "en-têtes du tableau...) comme des champs modifiables.")
-    action = st.menu_button("Plus", ["Annuler toutes les modifications", "Retirer le document du cache"],
+    action = st.menu_button("Plus", ["Annuler toutes les modifications", "Revenir à l'original",
+                                     "Retirer le document du cache"],
                             key=f"plus_{cle}", icon=":material/more_horiz:", type="secondary")
 
 # État du document, selon le code couleur (vert, orange, rouge, gris)
@@ -286,6 +306,10 @@ with st.container(horizontal=True, gap="small"):
 if action == "Annuler toutes les modifications":
     confirmer(f"Annuler les **{len(modifs)} modification(s)** en cours sur « {nom_doc} » ? "
               "Le dernier PDF validé reste téléchargeable.", "Annuler les modifications", annuler_tout)
+elif action == "Revenir à l'original":
+    confirmer(f"Revenir à l'original de « {nom_doc} » ? Les **{len(modifs)} modification(s)** "
+              "sont effacées et le PDF modifié est supprimé du dossier « modifiés ». "
+              "L'original est gardé.", "Revenir à l'original", revenir_original)
 elif action == "Retirer le document du cache":
     confirmer(f"Retirer **« {nom_doc} »** du cache, avec ses modifications et son PDF modifié ? "
               "Le fichier d'origine sur votre disque n'est pas touché.", "Retirer", retirer)

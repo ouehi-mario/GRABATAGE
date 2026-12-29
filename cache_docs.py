@@ -138,10 +138,32 @@ def _decoder(modifs, ancres, tous):
     return resultat
 
 
-def enregistrer_document(nom, donnees):
-    """Met le PDF dans « originaux » (s'il n'y est pas déjà) et renvoie sa clé."""
+def cle_document(donnees):
+    """Clé d'un PDF : empreinte de son contenu (le même contenu donne la même clé)."""
+    return hashlib.md5(donnees).hexdigest()
+
+
+def contient(cle):
+    """Le document est-il déjà en cache (fiche de suivi et original présents) ?"""
+    infos = _lire_infos(cle)
+    return bool(infos) and (_chemin_original(cle, infos) or Path()).is_file()
+
+
+def enregistrer_document(nom, donnees, repartir_de_l_original=False):
+    """Met le PDF dans « originaux » (s'il n'y est pas déjà) et renvoie sa clé.
+
+    repartir_de_l_original : si le même contenu est déjà en cache, ses modifications et
+    son PDF modifié sont effacés, et il prend le nom et la date du nouveau dépôt.
+    """
     _migrer()
-    cle = hashlib.md5(donnees).hexdigest()
+    cle = cle_document(donnees)
+    if repartir_de_l_original and contient(cle):
+        supprimer_resultat(cle)
+        infos = _lire_infos(cle)
+        infos.update(nom=nom, date=datetime.now().strftime("%d/%m/%Y %H:%M"), modifs={})
+        infos.pop("ancres", None)
+        _ecrire_infos(cle, infos)
+        return cle
     infos = _lire_infos(cle)
     if infos is None or not (_chemin_original(cle, infos) or Path()).is_file():
         infos = infos or {"nom": nom, "date": datetime.now().strftime("%d/%m/%Y %H:%M"),
@@ -222,6 +244,20 @@ def charger_resultat(cle, tous=None):
         return None
     r = infos["resultat"]
     return (modifie.read_bytes(), r["rapport"], _decoder(r["modifs"], r.get("ancres"), tous))
+
+
+def supprimer_resultat(cle):
+    """Retour à l'original : supprime le PDF modifié (dossier « modifies ») et le résultat
+    de la validation. L'original et la fiche de suivi sont gardés."""
+    infos = _lire_infos(cle)
+    if not infos:
+        return
+    modifie = _chemin_modifie(cle, infos)
+    if modifie:
+        modifie.unlink(missing_ok=True)
+    infos.pop("resultat", None)
+    infos.pop("fichier_modifie", None)
+    _ecrire_infos(cle, infos)
 
 
 def supprimer(cle):

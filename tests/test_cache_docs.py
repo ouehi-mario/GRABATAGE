@@ -88,3 +88,43 @@ def test_migration_de_l_ancien_rangement(cache_temporaire):
     # plus rien à plat, sauf le journal
     assert sorted(f.name for f in cache_temporaire.iterdir()) == [
         "journal.json", "modifies", "originaux", "suivi"]
+
+
+def test_revenir_a_l_original(cache_temporaire):
+    cle = cache.enregistrer_document("ECAM SC81.pdf", PDF_A)
+    cache.sauver_modifs(cle, {3: "X"})
+    cache.sauver_resultat(cle, b"modifie", [], {3: "X"})
+    cache.sauver_modifs(cle, {})
+    cache.supprimer_resultat(cle)
+    assert cache.charger_resultat(cle) is None
+    assert list((cache_temporaire / "modifies").iterdir()) == []
+    assert cache.charger_pdf(cle) == PDF_A and cache.charger_modifs(cle) == {}
+    assert [d["modifie"] for d in cache.lister()] == [None]
+    # une nouvelle validation recrée le PDF modifié sous le même nom
+    cache.sauver_resultat(cle, b"v2", [], {})
+    assert [f.name for f in (cache_temporaire / "modifies").iterdir()] == ["ECAM SC81_modifie.pdf"]
+
+
+def test_redepot_du_meme_contenu_repart_de_l_original(cache_temporaire):
+    cle = cache.enregistrer_document("ECAM SC81.pdf", PDF_A)
+    assert cache.contient(cle) and cache.cle_document(PDF_A) == cle
+    cache.sauver_modifs(cle, {3: "X"})
+    cache.sauver_resultat(cle, b"modifie", [], {3: "X"})
+    assert cache.enregistrer_document("copie.pdf", PDF_A, repartir_de_l_original=True) == cle
+    assert cache.charger_modifs(cle) == {} and cache.charger_resultat(cle) is None
+    assert cache.nom_document(cle) == "copie.pdf"
+    assert list((cache_temporaire / "modifies").iterdir()) == []
+    assert [f.name for f in (cache_temporaire / "originaux").iterdir()] == ["ECAM SC81.pdf"]
+
+
+def test_redepot_sans_option_garde_les_modifications(cache_temporaire):
+    cle = cache.enregistrer_document("a.pdf", PDF_A)
+    cache.sauver_modifs(cle, {3: "X"})
+    cache.enregistrer_document("a.pdf", PDF_A)
+    assert cache.charger_modifs(cle) == {3: "X"}
+
+
+def test_nouveau_document_avec_option(cache_temporaire):
+    assert not cache.contient(cache.cle_document(PDF_B))
+    cle = cache.enregistrer_document("b.pdf", PDF_B, repartir_de_l_original=True)
+    assert cache.contient(cle) and cache.charger_pdf(cle) == PDF_B
