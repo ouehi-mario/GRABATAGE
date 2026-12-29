@@ -394,11 +394,28 @@ def localiser_qr(donnees, num_page=1, dpi=200):
 
     Le QR doit être décodé (pas seulement détecté) pour que sa position soit sûre.
     Plusieurs résolutions et prétraitements sont essayés : selon le PDF, OpenCV ne
-    décode le QR qu'à 300 dpi, ou seulement en noir et blanc.
+    décode le QR qu'à 300 dpi, ou seulement en noir et blanc. En dernier recours, l'image
+    est agrandie (×2, ×3, interpolation cubique), comme le fait lire_qrcode.decoder :
+    certains QR ne sont décodés qu'ainsi (ex. 200 dpi agrandi ×3).
     """
     import cv2
     import numpy as np
     det = cv2.QRCodeDetector()
+
+    def essayer(essai):
+        ok, textes, points, _ = det.detectAndDecodeMulti(essai)
+        trouves = [(t, p) for t, p in zip(textes, points)] if ok and points is not None else []
+        texte, pts = next(((t, p) for t, p in trouves if t), (None, None))
+        if texte is None:
+            t, p, _ = det.detectAndDecode(essai)
+            texte, pts = (t, p) if t and p is not None else (None, None)
+        return texte, pts
+
+    def rectangle(page, pts, echelle_pt):
+        pts = np.asarray(pts).reshape(-1, 2) * echelle_pt
+        rect = pymupdf.Rect(pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max())
+        return rect * page.derotation_matrix if page.rotation else rect
+
     with pymupdf.open(stream=donnees, filetype="pdf") as doc:
         page = doc[num_page - 1]
         for d in dict.fromkeys((dpi, 300, 400, 150)):
@@ -406,19 +423,19 @@ def localiser_qr(donnees, num_page=1, dpi=200):
             gris = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
             _, nb = cv2.threshold(gris, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             for essai in (img, gris, nb):
-                ok, textes, points, _ = det.detectAndDecodeMulti(essai)
-                trouves = [(t, p) for t, p in zip(textes, points)] if ok and points is not None else []
-                texte, pts = next(((t, p) for t, p in trouves if t), (None, None))
-                if texte is None:
-                    t, p, _ = det.detectAndDecode(essai)
-                    texte, pts = (t, p) if t and p is not None else (None, None)
+                texte, pts = essayer(essai)
                 if texte:
-                    pts = np.asarray(pts).reshape(-1, 2) * 72 / d
-                    rect = pymupdf.Rect(pts[:, 0].min(), pts[:, 1].min(),
-                                        pts[:, 0].max(), pts[:, 1].max())
-                    if page.rotation:
-                        rect = rect * page.derotation_matrix
-                    return texte, rect
+                    return texte, rectangle(page, pts, 72 / d)
+        # dernier recours : agrandissement de l'image
+        for d in dict.fromkeys((dpi, 250)):
+            gris = cv2.cvtColor(_rendu_page(page, d), cv2.COLOR_RGB2GRAY)
+            for ech in (2, 3):
+                g = cv2.resize(gris, None, fx=ech, fy=ech, interpolation=cv2.INTER_CUBIC)
+                _, nb = cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+                for essai in (g, nb):
+                    texte, pts = essayer(essai)
+                    if texte:
+                        return texte, rectangle(page, pts, 72 / (d * ech))
     return None, None
 
 
